@@ -1,0 +1,21 @@
+# Office 临时文件
+~$*
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 运行时缓存
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+
+# 本地预览与截图缓存
+_preview.pdf
+_preview.pptx
+_preview.docx
+
+# 第三方模板
+商业计划书——撰写参考模板.docx
