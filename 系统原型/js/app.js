@@ -1,4 +1,4 @@
-﻿/* ==========================================================================
+/* ==========================================================================
    码尺 CodeRubric · 前端应用
    路由：#/{role}/{module}/...
    角色：student / teacher / admin
@@ -228,55 +228,19 @@
       + '      <div class="brand-logo">码</div>'
       + '      <div><div class="brand-name">码尺 CodeRubric</div><div class="brand-sub">SMART GRADING</div></div>'
       + '    </div>'
-      + '    <div class="login-hero">'
-      + '      <h1>提交即出分<br><span>每一分都有据可查</span></h1>'
-      + '      <p>面向高校程序设计课程的细粒度智能评分系统：学生在线编码提交，系统自动编译、运行、比对输出，秒级反馈得分与扣分理由。</p>'
-      + '      <ul class="login-points">'
-      + '        <li><i>01</i><div>教师布置作业与考试，配置评分标准，无需逐份批改</div></li>'
-      + '        <li><i>02</i><div>学生提交 C / C++ / Java / Python 代码，即时获得分数与逐条反馈</div></li>'
-      + '        <li><i>03</i><div>管理员统一管理教师、学生账号与各端功能权限</div></li>'
-      + '      </ul>'
-      + '    </div>'
-      + '    <div class="login-foot">第五届“京彩大创”参赛作品 · 系统原型 v1.0</div>'
       + '  </div>'
       + '  <div class="login-panel">'
       + '    <div class="login-card">'
       + '      <h2>登录</h2>'
-      + '      <p class="hint">选择身份后使用对应账号进入系统</p>'
-      + '      <div class="role-tabs">'
-      + '        <button class="role-tab' + (loginRole === 'student' ? ' active' : '') + '" data-role="student">学生端</button>'
-      + '        <button class="role-tab' + (loginRole === 'teacher' ? ' active' : '') + '" data-role="teacher">教师端</button>'
-      + '        <button class="role-tab' + (loginRole === 'admin' ? ' active' : '') + '" data-role="admin">管理员端</button>'
-      + '      </div>'
       + '      <form id="login-form" autocomplete="off">'
       + '        <div class="field"><label>账号</label><input class="input" name="username" placeholder="请输入账号" value="' + (loginRole === 'admin' ? 'admin' : loginRole === 'teacher' ? 'teacher1' : 'student1') + '"></div>'
       + '        <div class="field"><label>密码</label><input class="input" type="password" name="password" placeholder="请输入密码" value="' + (loginRole === 'admin' ? 'admin123' : '123456') + '"></div>'
       + '        <button class="btn btn-primary btn-block" type="submit">进入系统</button>'
       + '      </form>'
-      + '      <div class="demo-accounts">'
-      + '        <p>演示账号（点击自动填入）</p>'
-      + '        <div class="demo-list">'
-      + '          <div class="demo-item" data-u="student1" data-p="123456"><span>学生 · 张浩</span><code>student1 / 123456</code></div>'
-      + '          <div class="demo-item" data-u="teacher1" data-p="123456"><span>教师 · 李明远</span><code>teacher1 / 123456</code></div>'
-      + '          <div class="demo-item" data-u="admin" data-p="admin123"><span>管理员 · 王建国</span><code>admin / admin123</code></div>'
-      + '        </div>'
-      + '      </div>'
       + '    </div>'
       + '  </div>'
       + '</div>';
 
-    app.querySelectorAll('.role-tab').forEach(function (btn) {
-      btn.onclick = function () {
-        loginRole = btn.dataset.role;
-        renderLogin();
-      };
-    });
-    app.querySelectorAll('.demo-item').forEach(function (item) {
-      item.onclick = function () {
-        app.querySelector('[name=username]').value = item.dataset.u;
-        app.querySelector('[name=password]').value = item.dataset.p;
-      };
-    });
     app.querySelector('#login-form').onsubmit = function (e) {
       e.preventDefault();
       var u = this.username.value, p = this.password.value;
@@ -1282,12 +1246,22 @@
       }, 600);
     }
 
+    var panel = wrap.querySelector('#chat-panel');
+
+    function setOpen(open) {
+      panel.hidden = !open;
+      // 兼容样式表里 display:flex 覆盖 hidden 的情况
+      panel.style.display = open ? 'flex' : 'none';
+      if (open) render();
+    }
+
     wrap.querySelector('#chat-fab').onclick = function () {
-      var p = wrap.querySelector('#chat-panel');
-      p.hidden = !p.hidden;
-      if (!p.hidden) render();
+      setOpen(panel.hidden || panel.style.display === 'none');
     };
-    wrap.querySelector('#chat-close').onclick = function () { wrap.querySelector('#chat-panel').hidden = true; };
+    wrap.querySelector('#chat-close').onclick = function (e) {
+      e.stopPropagation();
+      setOpen(false);
+    };
     wrap.querySelector('#chat-send').onclick = send;
     input.addEventListener('keydown', function (e) { if (e.key === 'Enter') send(); });
   }
