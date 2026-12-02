@@ -65,7 +65,7 @@
         { id: 'u_admin', username: 'admin', password: 'admin123', name: '王建国', role: 'admin',
           no: 'A0001', className: '', title: '系统管理员', status: 'active', createdAt: t },
         { id: 'u_t1', username: 'teacher1', password: '123456', name: '李明远', role: 'teacher',
-          no: 'T1024', className: '', title: '副教授 · 计算机学院', status: 'active', createdAt: t },
+          no: 'T1024', className: '', title: '副教授 · 信息学部', status: 'active', createdAt: t },
         { id: 'u_t2', username: 'teacher2', password: '123456', name: '陈静', role: 'teacher',
           no: 'T1088', className: '', title: '讲师 · 软件工程系', status: 'active', createdAt: t },
         { id: 'u_s1', username: 'student1', password: '123456', name: '张浩', role: 'student',
