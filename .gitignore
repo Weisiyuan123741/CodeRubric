@@ -23,3 +23,8 @@ _preview.docx
 # 视频生成临时文件
 _video/
 _待替换/
+
+# 文档渲染临时文件
+_tools/
+_form_*
+_*_填写前备份.docx
