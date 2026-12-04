@@ -630,6 +630,21 @@
       prefWrite('cr_last_lang_' + userId, lang);
     }
   }
+  function clearAllLocalPrefs() {
+    if (Store && Store.drafts && Store.drafts.clearAll) Store.drafts.clearAll();
+    if (Store && Store.prefs && Store.prefs.clearAll) Store.prefs.clearAll();
+    Object.keys(memPref).forEach(function (k) {
+      if (k.indexOf('cr_draft_') === 0 || k.indexOf('cr_last_lang_') === 0) delete memPref[k];
+    });
+    try {
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (k && (k.indexOf('cr_draft_') === 0 || k.indexOf('cr_last_lang_') === 0)) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch (e) {}
+  }
 
   function fmtDuration(sec) {
     if (!sec) return '—';
@@ -638,8 +653,16 @@
   }
 
   function csvCell(v) {
-    var s = String(v == null ? '' : v);
-    if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    if (v == null) return '';
+    if (typeof v === 'number' && isFinite(v)) return String(v);
+    var s = String(v);
+    // 防止电子表格把以 = + - @ 或前导制表/回车开头的可编辑文本解析为公式
+    if (/^[\t\r]/.test(s) || /^[\t\r\n ]*[=+\-@]/.test(s)) {
+      s = "'" + s;
+    }
+    if (/[",\r\n]/.test(s) || s.charAt(0) === "'") {
+      return '"' + s.replace(/"/g, '""') + '"';
+    }
     return s;
   }
 
@@ -1202,9 +1225,9 @@
     lastShellKey = shellKey;
 
     var navHTML = allItems.map(function (it) {
-      return '<div class="topnav-link" data-path="' + it.path + '" data-module="' + it.id + '">'
+      return '<button type="button" class="topnav-link" data-path="' + it.path + '" data-module="' + it.id + '">'
         + '<span class="ic">' + (ICONS[it.icon] || '') + '</span>'
-        + '<span>' + esc(it.label) + '</span></div>';
+        + '<span>' + esc(it.label) + '</span></button>';
     }).join('');
 
     var subInfo = user.title || (user.role === 'student' ? user.className : ROLE_LABEL[user.role]);
@@ -1229,11 +1252,11 @@
       + '  <div class="topbar-wrap">'
       + '    <header class="topbar">'
       + '      <div class="topbar-glass-bg" id="topbar-glass-bg" aria-hidden="true"></div>'
-      + '      <div class="brand-mark" id="brand-home" style="cursor:pointer">'
+      + '      <button type="button" class="brand-mark" id="brand-home" aria-label="返回码尺工作台">'
       + '        <div class="brand-logo">码</div>'
       + '        <div class="brand-name">码尺</div>'
       + '        <span class="brand-role-pill">' + ROLE_LABEL[user.role] + '</span>'
-      + '      </div>'
+      + '      </button>'
       + '      <nav class="topnav" id="topnav">' + navHTML + '</nav>'
       + '      <div class="topbar-right">' + userMenuHTML + '</div>'
       + '      <div class="scroll-progress" id="scroll-progress"></div>'
@@ -1390,23 +1413,26 @@
 
   function routeModule(seg) {
     if (seg[0] === 'teacher') {
-      if (seg[1] === 'homework' && seg[2] === 'new') return 't.homework.new';
-      if (seg[1] === 'exam' && seg[2] === 'new') return 't.exam.new';
-      if (seg[1] === 'homework') return 't.homework.view';
-      if (seg[1] === 'exam') return 't.exam.view';
-      if (seg[1] === 'insight') return 't.insight';
+      if (seg.length === 3 && seg[1] === 'homework' && seg[2] === 'new') return 't.homework.new';
+      if (seg.length === 3 && seg[1] === 'exam' && seg[2] === 'new') return 't.exam.new';
+      if ((seg.length === 2 || seg.length === 3) && seg[1] === 'homework') return 't.homework.view';
+      if ((seg.length === 2 || seg.length === 3) && seg[1] === 'exam') return 't.exam.view';
+      if (seg.length === 2 && seg[1] === 'insight') return 't.insight';
     }
     if (seg[0] === 'student') {
-      if (seg[1] === 'homework') return 's.homework';
-      if (seg[1] === 'exam') return 's.exam';
-      if (seg[1] === 'work') return 's.homework';
-      if (seg[1] === 'scores') return 's.scores';
-      if (seg[1] === 'track') return 's.track';
+      if (seg.length === 2 && seg[1] === 'homework') return 's.homework';
+      if (seg.length === 2 && seg[1] === 'exam') return 's.exam';
+      if (seg.length === 3 && seg[1] === 'work') {
+        var wa = Store.getAssignment(seg[2]);
+        return (wa && wa.type === 'exam') ? 's.exam' : 's.homework';
+      }
+      if (seg.length === 2 && seg[1] === 'scores') return 's.scores';
+      if (seg.length === 2 && seg[1] === 'track') return 's.track';
     }
     if (seg[0] === 'admin') {
-      if (seg[1] === 'users') return 'a.users';
-      if (seg[1] === 'perms') return 'a.perms';
-      if (seg[1] === 'settings') return 'a.settings';
+      if (seg.length === 2 && seg[1] === 'users') return 'a.users';
+      if (seg.length === 2 && seg[1] === 'perms') return 'a.perms';
+      if (seg.length === 2 && seg[1] === 'settings') return 'a.settings';
     }
     return null;
   }
@@ -1441,13 +1467,13 @@
      教师端
      ================================================================ */
   function routeTeacher(seg, view, user, path) {
-    if (seg[1] === 'homework' && seg[2] === 'new') return pageAssignForm(view, user, 'homework');
-    if (seg[1] === 'exam' && seg[2] === 'new') return pageAssignForm(view, user, 'exam');
-    if (seg[1] === 'homework' && seg[2]) return pageAssignDetail(view, user, seg[2], 'homework');
-    if (seg[1] === 'exam' && seg[2]) return pageAssignDetail(view, user, seg[2], 'exam');
-    if (seg[1] === 'insight') return pageInsight(view, user);
-    if (seg[1] === 'homework') return pageAssignList(view, user, 'homework');
-    if (seg[1] === 'exam') return pageAssignList(view, user, 'exam');
+    if (seg.length === 3 && seg[1] === 'homework' && seg[2] === 'new') return pageAssignForm(view, user, 'homework');
+    if (seg.length === 3 && seg[1] === 'exam' && seg[2] === 'new') return pageAssignForm(view, user, 'exam');
+    if (seg.length === 3 && seg[1] === 'homework') return pageAssignDetail(view, user, seg[2], 'homework');
+    if (seg.length === 3 && seg[1] === 'exam') return pageAssignDetail(view, user, seg[2], 'exam');
+    if (seg.length === 2 && seg[1] === 'insight') return pageInsight(view, user);
+    if (seg.length === 2 && seg[1] === 'homework') return pageAssignList(view, user, 'homework');
+    if (seg.length === 2 && seg[1] === 'exam') return pageAssignList(view, user, 'exam');
     renderNotFound(path);
   }
 
@@ -1550,6 +1576,39 @@
     bindAssignTable(view, type);
   }
 
+  /**
+   * 统一计算某道作业/考试的当前班级应交名单与统计（过滤已转班学生的历史答卷，保证列表筛选、已收齐徽章、详情统计口径 100% 一致）
+   */
+  function getAssignmentRoster(a) {
+    var students = Store.classStudents(a.className);
+    var subs = Store.listSubmissions({ assignmentId: a.id });
+    var subMap = {};
+    subs.forEach(function (s) { subMap[s.studentId] = s; });
+    var inClassMap = {};
+    var roster = students.map(function (stu) {
+      inClassMap[stu.id] = true;
+      return { student: stu, sub: subMap[stu.id] || null };
+    });
+    var submittedItems = roster.filter(function (r) { return !!r.sub; });
+    var missingItems = roster.filter(function (r) { return !r.sub; });
+    var extraSubs = subs.filter(function (s) { return !inClassMap[s.studentId]; });
+    var sum = submittedItems.reduce(function (acc, r) { return acc + (r.sub.score || 0); }, 0);
+    var fullCnt = submittedItems.filter(function (r) { return r.sub.score >= r.sub.max; }).length;
+    return {
+      total: roster.length,
+      submitted: submittedItems.length,
+      missingCount: missingItems.length,
+      avg: submittedItems.length ? Math.round(sum / submittedItems.length) : 0,
+      full: fullCnt,
+      complete: roster.length > 0 && missingItems.length === 0,
+      incomplete: roster.length > 0 && missingItems.length > 0,
+      roster: roster,
+      submittedItems: submittedItems,
+      missingItems: missingItems,
+      extraSubs: extraSubs
+    };
+  }
+
   function assignTable(list, type) {
     if (!list.length) {
       return '<div class="empty"><div class="ic">空</div><h4>还没有发布' + (type === 'exam' ? '考试' : '作业') + '</h4>'
@@ -1559,11 +1618,10 @@
       + '<th>题目</th><th>班级</th><th>语言</th><th>截止与状态</th><th>提交进度</th><th>平均分</th><th style="text-align:right">操作</th>'
       + '</tr></thead><tbody>'
       + list.map(function (a) {
-          var st = Store.assignmentStats(a.id);
+          var st = getAssignmentRoster(a);
           var pct = st.total ? Math.round(st.submitted / st.total * 100) : 0;
           var expired = a.deadline < Date.now();
-          var allDone = st.total > 0 && st.submitted >= st.total;
-          var statusBadge = allDone
+          var statusBadge = st.complete
             ? '<span class="badge ok dot">已收齐</span>'
             : expired
               ? '<span class="badge">已截止</span>'
@@ -1664,23 +1722,24 @@
       return allList.filter(function (a) {
         if (selectedClass !== 'all' && a.className !== selectedClass) return false;
         if (selectedStatus === 'all') return true;
-        var st = Store.assignmentStats(a.id);
+        var st = getAssignmentRoster(a);
         var expired = a.deadline < now;
-        var complete = st.total > 0 && st.submitted >= st.total;
         if (selectedStatus === 'active') return !expired;
         if (selectedStatus === 'expired') return expired;
-        if (selectedStatus === 'complete') return complete;
-        if (selectedStatus === 'incomplete') return st.total > 0 && st.submitted < st.total;
+        if (selectedStatus === 'complete') return st.complete;
+        if (selectedStatus === 'incomplete') return st.incomplete;
         return true;
       });
     }
 
     function renderListView() {
       var list = getFiltered();
-      var totalSub = list.reduce(function (n, a) { return n + Store.listSubmissions({ assignmentId: a.id }).length; }, 0);
+      var totalSub = 0;
       var allScores = [];
       list.forEach(function (a) {
-        Store.listSubmissions({ assignmentId: a.id }).forEach(function (s) { allScores.push(s.score); });
+        var st = getAssignmentRoster(a);
+        totalSub += st.submitted;
+        st.submittedItems.forEach(function (item) { allScores.push(item.sub.score); });
       });
       var avg = allScores.length ? Math.round(allScores.reduce(function (x, y) { return x + y; }, 0) / allScores.length) : 0;
 
@@ -1743,14 +1802,10 @@
       var headers = ['题目', '班级', '语言', '学生', '学号', '提交状态', '提交时间', '用时', '得分', '满分'];
       var rows = [];
       list.forEach(function (a) {
-        var subs = Store.listSubmissions({ assignmentId: a.id });
-        var subMap = {};
-        subs.forEach(function (s) { subMap[s.studentId] = s; });
-        var students = Store.classStudents(a.className);
-        var seen = {};
-        students.forEach(function (stu) {
-          seen[stu.id] = true;
-          var s = subMap[stu.id];
+        var st = getAssignmentRoster(a);
+        st.roster.forEach(function (item) {
+          var stu = item.student;
+          var s = item.sub;
           rows.push([
             a.title,
             a.className,
@@ -1761,22 +1816,6 @@
             s ? fmtTime(s.submittedAt) : '—',
             s ? fmtDuration(s.elapsed) : '—',
             s ? s.score : '—',
-            a.totalScore
-          ]);
-        });
-        subs.forEach(function (s) {
-          if (seen[s.studentId]) return;
-          var stu = Store.userById(s.studentId) || { name: '未知学生', no: '—' };
-          rows.push([
-            a.title,
-            a.className,
-            langName(a.language),
-            stu.name,
-            stu.no || '—',
-            '已提交',
-            fmtTime(s.submittedAt),
-            fmtDuration(s.elapsed),
-            s.score,
             a.totalScore
           ]);
         });
@@ -1801,25 +1840,10 @@
       return;
     }
     var isExam = a.type === 'exam';
-
-    var subs = Store.listSubmissions({ assignmentId: a.id });
-    var students = Store.classStudents(a.className);
-    var st = Store.assignmentStats(a.id);
-    var subMap = {};
-    subs.forEach(function (s) { subMap[s.studentId] = s; });
-
-    var roster = [];
-    var seen = {};
-    students.forEach(function (stu) {
-      seen[stu.id] = true;
-      roster.push({ student: stu, sub: subMap[stu.id] || null });
-    });
-    subs.forEach(function (s) {
-      if (seen[s.studentId]) return;
-      roster.push({ student: Store.userById(s.studentId) || { name: '未知学生', no: '—' }, sub: s });
-    });
-
-    var missing = roster.filter(function (r) { return !r.sub; });
+    var st = getAssignmentRoster(a);
+    var roster = st.roster;
+    var missing = st.missingItems;
+    var extraSubs = st.extraSubs;
     var detailFilter = 'all';
 
     var exportSVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
@@ -1861,6 +1885,15 @@
           ? '<div class="card"><div class="card-head"><h3>未提交名单</h3><span class="sub">' + missing.length + ' 人</span></div>'
             + '<div class="card-body"><div class="row wrap">'
             + missing.map(function (r) { return '<span class="badge">' + esc(r.student.name) + ' · ' + esc(r.student.no) + '</span>'; }).join(' ')
+            + '</div></div></div>'
+          : '')
+      + (extraSubs.length
+          ? '<div class="card"><div class="card-head"><h3>历史转班提交</h3><span class="sub">共 ' + extraSubs.length + ' 份（不计入本班应交统计）</span></div>'
+            + '<div class="card-body"><div class="row wrap">'
+            + extraSubs.map(function (s) {
+                var stu = Store.userById(s.studentId) || { name: '已移出学生', no: '—' };
+                return '<button type="button" class="btn btn-ghost btn-sm" data-file="' + s.id + '">' + esc(stu.name) + '（' + s.score + ' 分）</button>';
+              }).join(' ')
             + '</div></div></div>'
           : '');
 
@@ -1960,6 +1993,9 @@
     view.querySelector('#back').onclick = function () {
       location.hash = '#/' + (isExam ? 'teacher/exam' : 'teacher/homework');
     };
+    view.querySelectorAll('[data-file]').forEach(function (btn) {
+      btn.onclick = function () { showSubmission(btn.dataset.file); };
+    });
 
     renderDetailTable();
   }
@@ -2016,11 +2052,11 @@
      学生端
      ================================================================ */
   function routeStudent(seg, view, user, path) {
-    if (seg[1] === 'homework') return pageStudentList(view, user, 'homework');
-    if (seg[1] === 'exam') return pageStudentList(view, user, 'exam');
-    if (seg[1] === 'work' && seg[2]) return pageWork(view, user, seg[2]);
-    if (seg[1] === 'scores') return pageScores(view, user);
-    if (seg[1] === 'track') return pageTrack(view, user);
+    if (seg.length === 2 && seg[1] === 'homework') return pageStudentList(view, user, 'homework');
+    if (seg.length === 2 && seg[1] === 'exam') return pageStudentList(view, user, 'exam');
+    if (seg.length === 3 && seg[1] === 'work' && seg[2]) return pageWork(view, user, seg[2]);
+    if (seg.length === 2 && seg[1] === 'scores') return pageScores(view, user);
+    if (seg.length === 2 && seg[1] === 'track') return pageTrack(view, user);
     renderNotFound(path);
   }
 
@@ -2125,21 +2161,32 @@
     var isExam = a.type === 'exam';
     var sub = Store.findSubmission(a.id, user.id);
     var savedDraft = !sub ? loadDraft(user.id, a.id) : null;
+    var rememberedLang = !sub ? getLastLang(user.id) : '';
     var defaultCode = a.starterCode || starterFor(a.language);
     var currentLang = sub
       ? (sub.language || a.language)
       : (savedDraft && savedDraft.language)
         ? savedDraft.language
-        : (a.language || getLastLang(user.id) || 'c');
+        : (rememberedLang || a.language || 'c');
     var initialCode = sub
       ? sub.code
       : (savedDraft && typeof savedDraft.code === 'string')
         ? savedDraft.code
-        : defaultCode;
+        : (currentLang === a.language ? defaultCode : starterFor(currentLang));
     var lastAutoStarter = (currentLang === a.language) ? defaultCode : starterFor(currentLang);
 
     var startAt = sub ? sub.submittedAt - (sub.elapsed || 0) * 1000 : Date.now();
     var remain = isExam && a.duration ? Math.max(0, Math.round((startAt + a.duration * 60000 - Date.now()) / 1000)) : 0;
+
+    function buildLangTipText() {
+      if (!savedDraft && rememberedLang && currentLang === rememberedLang && currentLang !== a.language) {
+        return '已沿用上次语言：' + langName(currentLang) + '（题目推荐：' + langName(a.language) + '）';
+      }
+      if (currentLang !== a.language) {
+        return '当前语言：' + langName(currentLang) + '（题目推荐：' + langName(a.language) + '）';
+      }
+      return '题目推荐语言：' + langName(a.language);
+    }
 
     view.innerHTML = ''
       + pageHeadHTML((isExam ? '限时考试' : '编程实验') + ' · ' + langName(a.language), a.title,
@@ -2151,7 +2198,7 @@
       + '    <div class="card"><div class="card-head"><h3>题目要求</h3></div>'
       + '      <div class="card-body"><div class="problem">' + esc(a.description) + '</div></div></div>'
       + '    <div class="card"><div class="card-head"><h3>代码编辑</h3>'
-      + (sub ? '<span class="badge ok dot">已提交</span>' : '<span class="sub" id="work-lang-tip">题目推荐语言：' + langName(a.language) + '</span>')
+      + (sub ? '<span class="badge ok dot">已提交</span>' : '<span class="sub" id="work-lang-tip">' + esc(buildLangTipText()) + '</span>')
       + '      </div><div class="card-body">'
       + editorHTML(initialCode, currentLang, !!sub)
       + '      </div>'
@@ -2165,10 +2212,6 @@
       + '  <div id="result-panel">' + (sub ? resultPanelHTML(sub, a) : emptyResultHTML()) + '</div>'
       + '</div>';
 
-    view.querySelector('#back').onclick = function () {
-      location.hash = '#/' + (isExam ? 'student/exam' : 'student/homework');
-    };
-
     var ta = view.querySelector('#code');
     var syncGutter = setupEditor(view, ta);
     mountChat(view, user, a);
@@ -2176,9 +2219,13 @@
     var draftStatusEl = view.querySelector('#draft-status');
     var resetDraftBtn = view.querySelector('#reset-draft');
     var langSelect = view.querySelector('#editor-lang');
+    var langTipEl = view.querySelector('#work-lang-tip');
     var fileLabel = view.querySelector('.editor-bar .file');
+    var saveBtn = view.querySelector('#save-draft');
     var saveDraftTimer = null;
+    var draftDirty = false;
     var submitting = false;
+    var submittedDone = !!sub;
 
     function updateDraftUI(text, saved) {
       if (!draftStatusEl) return;
@@ -2186,13 +2233,31 @@
       draftStatusEl.classList.toggle('is-saved', !!saved);
     }
 
+    function updateLangTip() {
+      if (langTipEl) langTipEl.textContent = buildLangTipText();
+    }
+
     function persistDraft(manual) {
-      if (sub || submitting) return;
+      if (submittedDone || submitting) return;
+      if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
       var rec = saveDraft(user.id, a.id, { code: ta.value, language: currentLang });
+      draftDirty = false;
       updateDraftUI((manual ? '草稿已保存 · ' : '草稿已自动保存 · ') + fmtClock(rec.savedAt), true);
       if (resetDraftBtn) resetDraftBtn.hidden = false;
       if (manual) toast('草稿已保存到本地（' + fmtClock(rec.savedAt) + '）', 'ok');
     }
+
+    function flushPendingDraft() {
+      if (submittedDone || submitting || !draftDirty) return;
+      if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
+      saveDraft(user.id, a.id, { code: ta.value, language: currentLang });
+      draftDirty = false;
+    }
+
+    view.querySelector('#back').onclick = function () {
+      flushPendingDraft();
+      location.hash = '#/' + (isExam ? 'student/exam' : 'student/homework');
+    };
 
     if (!sub) {
       if (savedDraft) {
@@ -2203,16 +2268,18 @@
       }
 
       ta.addEventListener('input', function () {
+        if (submittedDone || submitting) return;
+        draftDirty = true;
         updateDraftUI('正在编辑…', false);
         if (saveDraftTimer) clearTimeout(saveDraftTimer);
         saveDraftTimer = setTimeout(function () { persistDraft(false); }, 800);
       });
 
-      var saveBtn = view.querySelector('#save-draft');
       if (saveBtn) saveBtn.onclick = function () { persistDraft(true); };
 
       if (langSelect) {
         langSelect.onchange = function () {
+          if (submittedDone || submitting) return;
           var nextLang = langSelect.value;
           var prevStarter = lastAutoStarter;
           currentLang = nextLang;
@@ -2224,6 +2291,7 @@
             syncGutter();
           }
           lastAutoStarter = nextStarter;
+          updateLangTip();
           persistDraft(false);
           toast('已切换并记住语言：' + langName(currentLang), 'ok');
         };
@@ -2231,15 +2299,20 @@
 
       if (resetDraftBtn) {
         resetDraftBtn.onclick = function () {
+          if (submittedDone || submitting) return;
           confirmBox('确定清空本地草稿并恢复题目初始代码模板吗？', '恢复模板').then(function (ok) {
-            if (!ok) return;
+            if (!ok || submittedDone || submitting) return;
+            if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
+            draftDirty = false;
             clearDraft(user.id, a.id);
+            savedDraft = null;
             currentLang = a.language;
             if (langSelect) langSelect.value = currentLang;
             if (fileLabel) fileLabel.textContent = langFile(currentLang);
             ta.value = defaultCode;
             lastAutoStarter = defaultCode;
             syncGutter();
+            updateLangTip();
             resetDraftBtn.hidden = true;
             updateDraftUI('已恢复初始模板', false);
             toast('已清除本地草稿并恢复模板', 'ok');
@@ -2258,10 +2331,16 @@
           persistDraft(true);
         }
       }
+      function onBeforeLeave() { flushPendingDraft(); }
       document.addEventListener('keydown', onDocKey);
+      window.addEventListener('pagehide', onBeforeLeave);
+      window.addEventListener('beforeunload', onBeforeLeave);
       window.addEventListener('hashchange', function cleanKey() {
+        flushPendingDraft();
         document.removeEventListener('keydown', onDocKey);
-        if (saveDraftTimer) clearTimeout(saveDraftTimer);
+        window.removeEventListener('pagehide', onBeforeLeave);
+        window.removeEventListener('beforeunload', onBeforeLeave);
+        if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
         window.removeEventListener('hashchange', cleanKey);
       });
 
@@ -2269,25 +2348,40 @@
     }
 
     function requestSubmit() {
-      if (submitting) return;
-      var code = ta.value;
-      if (!code.trim()) { toast('请先编写代码再提交', 'err'); return; }
-      var lineCnt = code.split('\n').length;
-      var charCnt = code.length;
-      var langWarn = currentLang !== a.language
-        ? '注意：题目推荐语言为 ' + langName(a.language) + '，当前编辑器选择为 ' + langName(currentLang) + '。'
+      if (submittedDone || submitting) return;
+      var snapCode = ta.value;
+      var snapLang = currentLang;
+      if (!snapCode.trim()) { toast('请先编写代码再提交', 'err'); return; }
+      var lineCnt = snapCode.split('\n').length;
+      var charCnt = snapCode.length;
+      var langWarn = snapLang !== a.language
+        ? '注意：题目推荐语言为 ' + langName(a.language) + '，当前编辑器选择为 ' + langName(snapLang) + '。'
         : '';
-      var msg = langWarn + '确定提交《' + a.title + '》（' + langName(currentLang) + '，共 ' + lineCnt + ' 行 / ' + charCnt + ' 字符）并立即评分吗？提交后将锁定作答并写入学习轨迹。';
+      var msg = langWarn + '确定提交《' + a.title + '》（' + langName(snapLang) + '，共 ' + lineCnt + ' 行 / ' + charCnt + ' 字符）并立即评分吗？提交后将锁定作答并写入学习轨迹。';
       confirmBox(msg, '确认提交').then(function (ok) {
-        if (ok) doSubmit();
+        if (ok) doSubmit(snapCode, snapLang);
       });
     }
 
-    function doSubmit() {
-      if (submitting) return;
-      var code = ta.value;
-      if (!code.trim()) { toast('请先编写代码再提交', 'err'); return; }
+    function doSubmit(forcedCode, forcedLang) {
+      if (submittedDone || submitting) return;
+      var submitCode = (typeof forcedCode === 'string') ? forcedCode : ta.value;
+      var submitLang = forcedLang || currentLang;
+      if (!submitCode.trim()) { toast('请先编写代码再提交', 'err'); return; }
+
+      // 立即锁定代码、语言与草稿操作，确保判题与存档严格使用同一份快照
       submitting = true;
+      if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
+      draftDirty = false;
+      currentLang = submitLang;
+      ta.value = submitCode;
+      ta.readOnly = true;
+      if (langSelect) { langSelect.value = submitLang; langSelect.disabled = true; }
+      if (fileLabel) fileLabel.textContent = langFile(submitLang);
+      if (saveBtn) saveBtn.disabled = true;
+      if (resetDraftBtn) resetDraftBtn.disabled = true;
+      updateDraftUI('正在判题（已锁定）', false);
+
       var btn = view.querySelector('#submit');
       btn.disabled = true;
       btn.textContent = '判题中…';
@@ -2297,29 +2391,46 @@
 
       var elapsed = Math.round((Date.now() - startAt) / 1000);
       Judge.run({
-        code: code, language: currentLang,
+        code: submitCode, language: submitLang,
         expectedOutput: a.expectedOutput, totalScore: a.totalScore
       }).then(function (res) {
+        submittedDone = true;
         Store.addEvent({ type: 'submit', assignmentId: a.id, payload: { score: res.score } });
         var rec = Store.addSubmission({
-          assignmentId: a.id, studentId: user.id, language: currentLang,
-          code: code, submittedAt: Date.now(), elapsed: elapsed,
+          assignmentId: a.id, studentId: user.id, language: submitLang,
+          code: submitCode, submittedAt: Date.now(), elapsed: elapsed,
           score: res.score, max: res.max, status: res.status, judge: res
         });
         clearDraft(user.id, a.id);
         if (timerId) { clearInterval(timerId); timerId = null; }
-        view.querySelector('#result-panel').innerHTML = resultPanelHTML(rec, a);
-        refreshFX(view.querySelector('#result-panel'));
-        ta.readOnly = true;
-        if (langSelect) langSelect.disabled = true;
-        var saveBtn2 = view.querySelector('#save-draft');
-        if (saveBtn2) saveBtn2.remove();
-        if (resetDraftBtn) resetDraftBtn.hidden = true;
-        updateDraftUI('已提交并锁定', true);
-        btn.textContent = '已提交';
+        if (view.isConnected) {
+          var rp = view.querySelector('#result-panel');
+          if (rp) {
+            rp.innerHTML = resultPanelHTML(rec, a);
+            refreshFX(rp);
+          }
+          if (saveBtn) saveBtn.remove();
+          if (resetDraftBtn) resetDraftBtn.hidden = true;
+          updateDraftUI('已提交并锁定', true);
+          btn.textContent = '已提交';
+          var t = view.querySelector('#timer');
+          if (t) t.remove();
+        }
         toast('提交成功，得分 ' + res.score + ' 分', res.score >= res.max ? 'ok' : '');
-        var t = view.querySelector('#timer');
-        if (t) t.remove();
+      }, function (err) {
+        submitting = false;
+        if (view.isConnected) {
+          ta.readOnly = false;
+          if (langSelect) langSelect.disabled = false;
+          if (saveBtn) saveBtn.disabled = false;
+          if (resetDraftBtn) resetDraftBtn.disabled = false;
+          btn.disabled = false;
+          btn.textContent = '提交并评分 →';
+          updateDraftUI('判题未完成，可重试提交', false);
+          var rp = view.querySelector('#result-panel');
+          if (rp) { rp.innerHTML = emptyResultHTML(); refreshFX(rp); }
+        }
+        toast('判题失败：' + (err && err.message ? err.message : '请稍后重试'), 'err');
       });
     }
 
@@ -2907,9 +3018,9 @@
      管理员端
      ================================================================ */
   function routeAdmin(seg, view, user, path) {
-    if (seg[1] === 'users') return pageUsers(view, user);
-    if (seg[1] === 'perms') return pagePerms(view, user);
-    if (seg[1] === 'settings') return pageSettings(view, user);
+    if (seg.length === 2 && seg[1] === 'users') return pageUsers(view, user);
+    if (seg.length === 2 && seg[1] === 'perms') return pagePerms(view, user);
+    if (seg.length === 2 && seg[1] === 'settings') return pageSettings(view, user);
     renderNotFound(path);
   }
 
@@ -3167,10 +3278,11 @@
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
     };
     view.querySelector('#reset-data').onclick = function () {
-      confirmBox('将清空当前所有账号、题目与提交记录，恢复到演示初始状态。确定继续？', '重置').then(function (ok) {
+      confirmBox('将清空当前所有账号、题目、提交记录与本地草稿，恢复到演示初始状态。确定继续？', '重置').then(function (ok) {
         if (!ok) return;
+        clearAllLocalPrefs();
         Store.resetAll();
-        toast('已重置', 'ok');
+        toast('已重置全部演示数据与本地草稿', 'ok');
         location.hash = '';
         render();
       });

@@ -102,6 +102,17 @@
     delete memPref[key];
     try { global.localStorage.removeItem(key); } catch (e) {}
   }
+  function removePrefByPrefix(prefix) {
+    Object.keys(memPref).forEach(function (k) {
+      if (k.indexOf(prefix) === 0) delete memPref[k];
+    });
+    try {
+      for (var i = global.localStorage.length - 1; i >= 0; i--) {
+        var k = global.localStorage.key(i);
+        if (k && k.indexOf(prefix) === 0) global.localStorage.removeItem(k);
+      }
+    } catch (e) {}
+  }
 
   var drafts = {
     load: function (userId, assignmentId) {
@@ -118,6 +129,9 @@
     },
     clear: function (userId, assignmentId) {
       removePref('cr_draft_' + userId + '_' + assignmentId);
+    },
+    clearAll: function () {
+      removePrefByPrefix('cr_draft_');
     }
   };
 
@@ -130,8 +144,40 @@
       if (lang === 'c' || lang === 'cpp' || lang === 'java' || lang === 'python') {
         writePref('cr_last_lang_' + userId, lang);
       }
+    },
+    clearAll: function () {
+      removePrefByPrefix('cr_last_lang_');
     }
   };
+
+  /**
+   * 按当前班级应交名单统一口径统计提交人数与得分（过滤已转班学生的历史答卷，避免误报已收齐）
+   */
+  function assignmentStats(assignmentId) {
+    var store = getStore();
+    var a = store.getAssignment(assignmentId);
+    if (!a) return { total: 0, submitted: 0, avg: 0, full: 0, pass: 0 };
+    var students = store.classStudents(a.className);
+    var inClass = {};
+    students.forEach(function (stu) { inClass[stu.id] = true; });
+    var subs = store.listSubmissions({ assignmentId: assignmentId }).filter(function (s) {
+      return !!inClass[s.studentId];
+    });
+    var sum = subs.reduce(function (acc, s) { return acc + (s.score || 0); }, 0);
+    return {
+      total: students.length,
+      submitted: subs.length,
+      avg: subs.length ? Math.round(sum / subs.length) : 0,
+      full: subs.filter(function (s) { return s.score >= s.max; }).length,
+      pass: subs.filter(function (s) { return s.score >= 60; }).length
+    };
+  }
+
+  function resetAll() {
+    drafts.clearAll();
+    prefs.clearAll();
+    return getStore().resetAll();
+  }
 
   /* ------------------------------------------------------------ 统一对外接口（与 Store 同名） */
   var Api = {
@@ -166,7 +212,7 @@
     findSubmission: delegate('findSubmission'),
     addSubmission: delegate('addSubmission'),
     classStudents: delegate('classStudents'),
-    assignmentStats: delegate('assignmentStats'),
+    assignmentStats: assignmentStats,
 
     // 过程数据与能力画像
     addEvent: delegate('addEvent'),
@@ -185,7 +231,7 @@
     settings: delegate('settings'),
     saveSettings: delegate('saveSettings'),
     exportData: delegate('exportData'),
-    resetAll: delegate('resetAll'),
+    resetAll: resetAll,
     counts: delegate('counts')
   };
 
