@@ -577,6 +577,34 @@
     return m + ' 分 ' + pad(s) + ' 秒';
   }
 
+  function csvCell(v) {
+    var s = String(v == null ? '' : v);
+    if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  function csvDateTag() {
+    var d = new Date();
+    return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes());
+  }
+
+  function downloadCSV(filename, headers, rows) {
+    var lines = [headers.map(csvCell).join(',')];
+    rows.forEach(function (r) {
+      lines.push(r.map(csvCell).join(','));
+    });
+    var csv = '\uFEFF' + lines.join('\r\n');
+    var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
   function toast(msg, type) {
     var el = document.createElement('div');
     el.className = 'toast ' + (type || '');
@@ -1389,17 +1417,24 @@
         + '<p>在上方填写题目信息并发布</p></div>';
     }
     return '<div class="table-wrap"><table class="tb"><thead><tr>'
-      + '<th>题目</th><th>班级</th><th>语言</th><th>截止时间</th><th>提交进度</th><th>平均分</th><th style="text-align:right">操作</th>'
+      + '<th>题目</th><th>班级</th><th>语言</th><th>截止与状态</th><th>提交进度</th><th>平均分</th><th style="text-align:right">操作</th>'
       + '</tr></thead><tbody>'
       + list.map(function (a) {
           var st = Store.assignmentStats(a.id);
           var pct = st.total ? Math.round(st.submitted / st.total * 100) : 0;
+          var expired = a.deadline < Date.now();
+          var allDone = st.total > 0 && st.submitted >= st.total;
+          var statusBadge = allDone
+            ? '<span class="badge ok dot">已收齐</span>'
+            : expired
+              ? '<span class="badge">已截止</span>'
+              : '<span class="badge info dot">进行中</span>';
           return '<tr>'
             + '<td><div class="cell-strong">' + esc(a.title) + '</div>'
             + '<div class="cell-sub">' + relTime(a.createdAt) + (a.duration ? ' · 限时 ' + a.duration + ' 分钟' : '') + '</div></td>'
             + '<td>' + esc(a.className) + '</td>'
             + '<td><span class="tag-lang">' + langName(a.language) + '</span></td>'
-            + '<td>' + fmtTime(a.deadline) + '</td>'
+            + '<td><div>' + fmtTime(a.deadline) + '</div><div style="margin-top:4px">' + statusBadge + '</div></td>'
             + '<td style="min-width:155px"><div class="row"><span class="mono">' + st.submitted + '/' + st.total + '</span>'
             + '<div class="bar" style="flex:1;min-width:64px"><i style="width:' + pct + '%"></i></div></div></td>'
             + '<td class="mono">' + (st.submitted ? st.avg : '—') + '</td>'
@@ -1435,28 +1470,189 @@
   /* -------------------------------------------------- 作业查看 / 试卷查看 */
   function pageAssignList(view, user, type) {
     var isExam = type === 'exam';
-    var list = Store.listAssignments({ type: type, teacherId: user.id });
+    var allList = Store.listAssignments({ type: type, teacherId: user.id });
 
-    var totalSub = list.reduce(function (n, a) { return n + Store.listSubmissions({ assignmentId: a.id }).length; }, 0);
-    var allScores = [];
-    list.forEach(function (a) {
-      Store.listSubmissions({ assignmentId: a.id }).forEach(function (s) { allScores.push(s.score); });
+    var classSet = {};
+    var classes = [];
+    Store.classes().forEach(function (c) {
+      if (c && !classSet[c]) { classSet[c] = true; classes.push(c); }
     });
-    var avg = allScores.length ? Math.round(allScores.reduce(function (x, y) { return x + y; }, 0) / allScores.length) : 0;
+    allList.forEach(function (a) {
+      if (a.className && !classSet[a.className]) { classSet[a.className] = true; classes.push(a.className); }
+    });
+
+    var selectedClass = 'all';
+    var selectedStatus = 'all';
+
+    var ddItems = [{ value: 'all', label: '全部班级', selected: true }].concat(classes.map(function (c) {
+      return { value: c, label: c, selected: false };
+    }));
+    var classDD = dropdownHTML({
+      id: 'assign-class-dd',
+      align: 'right',
+      triggerHTML: '全部班级',
+      items: ddItems
+    });
+    var exportSVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<path d="M8 2.5v7.5"/><path d="M5 7.2L8 10.2l3-3"/><path d="M2.5 12.5h11"/></svg>';
+    var headActions = classDD
+      + '<button class="btn btn-ghost" id="export-assign-csv" type="button">' + exportSVG + '<span>导出 CSV</span></button>';
 
     view.innerHTML = ''
       + pageHeadHTML('教师工作台 · 批阅概览', isExam ? '试卷查看' : '作业查看',
-          isExam ? '掌握考试作答进度与自动判分分布' : '查看各班级作业提交情况与评分结果')
-      + '<div class="stats">'
-      + statCardHTML('题目数量', list.length + '<small>个</small>', 'list', false)
-      + statCardHTML('累计提交', totalSub + '<small>份</small>', 'file', false)
-      + statCardHTML('平均得分', (allScores.length ? avg : '—') + '<small>分</small>', 'star', false)
-      + statCardHTML('自动判分率', '100<small>%</small>', 'bolt', true)
-      + '</div>'
-      + '<div class="card"><div class="card-head"><h3>题目列表</h3></div>'
-      + '<div class="card-body tight">' + assignTable(list, type) + '</div></div>';
+          isExam ? '掌握考试作答进度与自动判分分布，支持按班级状态筛选与导出成绩单' : '查看各班级作业提交情况与评分结果，支持按班级状态筛选与导出成绩单',
+          headActions)
+      + '<div class="stats" id="assign-stats"></div>'
+      + '<div class="card">'
+      + '  <div class="card-head">'
+      + '    <h3>题目列表</h3>'
+      + '    <span class="sub" id="assign-count"></span>'
+      + '    <div class="filter-toolbar">'
+      + '      <div class="chips" id="assign-status-chips">'
+      + '        <button type="button" class="chip active" data-st="all">全部</button>'
+      + '        <button type="button" class="chip" data-st="active">进行中</button>'
+      + '        <button type="button" class="chip" data-st="expired">已截止</button>'
+      + '        <button type="button" class="chip" data-st="incomplete">未收齐</button>'
+      + '        <button type="button" class="chip" data-st="complete">已收齐</button>'
+      + '      </div>'
+      + '    </div>'
+      + '  </div>'
+      + '  <div class="card-body tight" id="assign-table-box"></div>'
+      + '</div>';
 
-    bindAssignTable(view, type);
+    function getFiltered() {
+      var now = Date.now();
+      return allList.filter(function (a) {
+        if (selectedClass !== 'all' && a.className !== selectedClass) return false;
+        if (selectedStatus === 'all') return true;
+        var st = Store.assignmentStats(a.id);
+        var expired = a.deadline < now;
+        var complete = st.total > 0 && st.submitted >= st.total;
+        if (selectedStatus === 'active') return !expired;
+        if (selectedStatus === 'expired') return expired;
+        if (selectedStatus === 'complete') return complete;
+        if (selectedStatus === 'incomplete') return st.total > 0 && st.submitted < st.total;
+        return true;
+      });
+    }
+
+    function renderListView() {
+      var list = getFiltered();
+      var totalSub = list.reduce(function (n, a) { return n + Store.listSubmissions({ assignmentId: a.id }).length; }, 0);
+      var allScores = [];
+      list.forEach(function (a) {
+        Store.listSubmissions({ assignmentId: a.id }).forEach(function (s) { allScores.push(s.score); });
+      });
+      var avg = allScores.length ? Math.round(allScores.reduce(function (x, y) { return x + y; }, 0) / allScores.length) : 0;
+
+      var statsEl = view.querySelector('#assign-stats');
+      statsEl.innerHTML = ''
+        + statCardHTML('筛选题目', list.length + '<small>个</small>', 'list', false)
+        + statCardHTML('累计提交', totalSub + '<small>份</small>', 'file', false)
+        + statCardHTML('平均得分', (allScores.length ? avg : '—') + '<small>分</small>', 'star', false)
+        + statCardHTML('自动判分率', '100<small>%</small>', 'bolt', true);
+
+      var cntEl = view.querySelector('#assign-count');
+      if (cntEl) {
+        cntEl.textContent = (selectedClass === 'all' && selectedStatus === 'all')
+          ? '共 ' + allList.length + ' 个题目'
+          : '显示 ' + list.length + ' / ' + allList.length + ' 个题目';
+      }
+
+      var box = view.querySelector('#assign-table-box');
+      if (!list.length && allList.length) {
+        box.innerHTML = '<div class="empty"><div class="ic">筛</div><h4>当前筛选条件下没有匹配的' + (isExam ? '试卷' : '作业') + '</h4>'
+          + '<p>可以切换班级或状态筛选条件查看其他题目</p></div>';
+      } else {
+        box.innerHTML = assignTable(list, type);
+        bindAssignTable(box, type);
+      }
+
+      refreshFX(statsEl);
+    }
+
+    bindDropdown(view, 'assign-class-dd', function (val, btn, dd) {
+      selectedClass = val;
+      var lbl = dd.querySelector('[data-dd-label]');
+      if (lbl) lbl.textContent = val === 'all' ? '全部班级' : val;
+      dd.querySelectorAll('.dropdown-item').forEach(function (it) {
+        var sel = it.dataset.ddVal === val;
+        it.classList.toggle('is-selected', sel);
+        var ck = it.querySelector('.check');
+        if (sel && !ck) it.insertAdjacentHTML('beforeend', '<span class="check">&#10003;</span>');
+        else if (!sel && ck) ck.remove();
+      });
+      renderListView();
+    });
+
+    view.querySelectorAll('#assign-status-chips .chip').forEach(function (ch) {
+      ch.onclick = function () {
+        selectedStatus = ch.dataset.st;
+        view.querySelectorAll('#assign-status-chips .chip').forEach(function (x) {
+          x.classList.toggle('active', x === ch);
+        });
+        renderListView();
+      };
+    });
+
+    view.querySelector('#export-assign-csv').onclick = function () {
+      var list = getFiltered();
+      if (!list.length) {
+        toast('当前筛选条件下暂无可导出的记录', 'err');
+        return;
+      }
+      var headers = ['题目', '班级', '语言', '学生', '学号', '提交状态', '提交时间', '用时', '得分', '满分'];
+      var rows = [];
+      list.forEach(function (a) {
+        var subs = Store.listSubmissions({ assignmentId: a.id });
+        var subMap = {};
+        subs.forEach(function (s) { subMap[s.studentId] = s; });
+        var students = Store.classStudents(a.className);
+        var seen = {};
+        students.forEach(function (stu) {
+          seen[stu.id] = true;
+          var s = subMap[stu.id];
+          rows.push([
+            a.title,
+            a.className,
+            langName(a.language),
+            stu.name,
+            stu.no || '—',
+            s ? '已提交' : '未提交',
+            s ? fmtTime(s.submittedAt) : '—',
+            s ? fmtDuration(s.elapsed) : '—',
+            s ? s.score : '—',
+            a.totalScore
+          ]);
+        });
+        subs.forEach(function (s) {
+          if (seen[s.studentId]) return;
+          var stu = Store.userById(s.studentId) || { name: '未知学生', no: '—' };
+          rows.push([
+            a.title,
+            a.className,
+            langName(a.language),
+            stu.name,
+            stu.no || '—',
+            '已提交',
+            fmtTime(s.submittedAt),
+            fmtDuration(s.elapsed),
+            s.score,
+            a.totalScore
+          ]);
+        });
+      });
+      if (!rows.length) {
+        toast('所选题目对应班级暂无学生数据', 'err');
+        return;
+      }
+      var scopeTag = selectedClass === 'all' ? '全部班级' : selectedClass;
+      var fname = '码尺-' + (isExam ? '试卷成绩' : '作业成绩') + '-' + scopeTag + '-' + csvDateTag() + '.csv';
+      downloadCSV(fname, headers, rows);
+      toast('已导出 CSV（共 ' + rows.length + ' 条学生记录）', 'ok');
+    };
+
+    renderListView();
   }
 
   function pageAssignDetail(view, user, assignmentId, type) {
@@ -1467,25 +1663,31 @@
     var subs = Store.listSubmissions({ assignmentId: a.id });
     var students = Store.classStudents(a.className);
     var st = Store.assignmentStats(a.id);
-    var submittedIds = subs.map(function (s) { return s.studentId; });
-    var missing = students.filter(function (s) { return submittedIds.indexOf(s.id) === -1; });
+    var subMap = {};
+    subs.forEach(function (s) { subMap[s.studentId] = s; });
 
-    var rows = subs.map(function (s) {
-      var stu = Store.userById(s.studentId) || { name: '未知学生', no: '—' };
-      return '<tr>'
-        + '<td><div class="cell-strong">' + esc(stu.name) + '</div><div class="cell-sub mono">' + esc(stu.no) + '</div></td>'
-        + '<td>' + fmtTime(s.submittedAt) + '<div class="cell-sub">用时 ' + fmtDuration(s.elapsed) + '</div></td>'
-        + '<td><div class="row" style="gap:10px"><span class="mono" style="font-weight:700;color:' + (s.score >= s.max ? 'var(--ok)' : 'var(--ink)') + '">' + s.score + '</span>'
-        + '<div class="bar' + (s.score >= s.max ? ' ok' : '') + '" style="flex:1;min-width:72px"><i style="width:' + s.score + '%"></i></div></div></td>'
-        + '<td>' + scoreBadge(s.score, s.max) + '</td>'
-        + '<td><div class="td-actions"><button class="btn btn-ghost btn-sm" data-file="' + s.id + '">查看代码</button></div></td>'
-        + '</tr>';
-    }).join('');
+    var roster = [];
+    var seen = {};
+    students.forEach(function (stu) {
+      seen[stu.id] = true;
+      roster.push({ student: stu, sub: subMap[stu.id] || null });
+    });
+    subs.forEach(function (s) {
+      if (seen[s.studentId]) return;
+      roster.push({ student: Store.userById(s.studentId) || { name: '未知学生', no: '—' }, sub: s });
+    });
+
+    var missing = roster.filter(function (r) { return !r.sub; });
+    var detailFilter = 'all';
+
+    var exportSVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<path d="M8 2.5v7.5"/><path d="M5 7.2L8 10.2l3-3"/><path d="M2.5 12.5h11"/></svg>';
 
     view.innerHTML = ''
       + pageHeadHTML((isExam ? '试卷详情' : '作业详情') + ' · ' + a.className, a.title,
           langName(a.language) + ' · 满分 ' + a.totalScore + ' 分 · 截止 ' + fmtTime(a.deadline),
-          '<button class="btn btn-ghost" id="back">← 返回列表</button>')
+          '<button class="btn btn-ghost" id="export-detail-csv" type="button">' + exportSVG + '<span>导出 CSV</span></button>'
+          + '<button class="btn btn-ghost" id="back" type="button">← 返回列表</button>')
       + '<div class="stats">'
       + statCardHTML('应交人数', st.total + '<small>人</small>', 'users', false)
       + statCardHTML('已提交', st.submitted + '<small>份</small>', 'file', false)
@@ -1500,26 +1702,124 @@
       + '  </div>'
       + '</div>'
       + '<div class="card">'
-      + '  <div class="card-head"><h3>提交记录</h3><span class="sub">共 ' + st.submitted + ' 份答卷</span></div>'
-      + '  <div class="card-body tight">'
-      + (subs.length
-          ? '<div class="table-wrap"><table class="tb"><thead><tr><th>学生</th><th>提交时间</th><th>得分</th><th>状态</th><th style="text-align:right">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-          : '<div class="empty"><div class="ic">空</div><h4>还没有学生提交</h4><p>学生提交后会自动展示评分结果</p></div>')
+      + '  <div class="card-head"><h3>提交记录</h3><span class="sub" id="detail-sub-count">共 ' + st.submitted + ' / ' + st.total + ' 份</span>'
+      + '    <div class="filter-toolbar">'
+      + '      <div class="chips" id="detail-status-chips">'
+      + '        <button type="button" class="chip active" data-df="all">全部学生</button>'
+      + '        <button type="button" class="chip" data-df="submitted">已提交</button>'
+      + '        <button type="button" class="chip" data-df="missing">未提交</button>'
+      + '        <button type="button" class="chip" data-df="full">满分</button>'
+      + '        <button type="button" class="chip" data-df="deducted">有扣分</button>'
+      + '      </div>'
+      + '    </div>'
       + '  </div>'
+      + '  <div class="card-body tight" id="detail-sub-box"></div>'
       + '</div>'
       + (missing.length
           ? '<div class="card"><div class="card-head"><h3>未提交名单</h3><span class="sub">' + missing.length + ' 人</span></div>'
             + '<div class="card-body"><div class="row wrap">'
-            + missing.map(function (s) { return '<span class="badge">' + esc(s.name) + ' · ' + esc(s.no) + '</span>'; }).join(' ')
+            + missing.map(function (r) { return '<span class="badge">' + esc(r.student.name) + ' · ' + esc(r.student.no) + '</span>'; }).join(' ')
             + '</div></div></div>'
           : '');
+
+    function getDetailRows() {
+      return roster.filter(function (r) {
+        if (detailFilter === 'all') return true;
+        if (detailFilter === 'submitted') return !!r.sub;
+        if (detailFilter === 'missing') return !r.sub;
+        if (detailFilter === 'full') return !!r.sub && r.sub.score >= r.sub.max;
+        if (detailFilter === 'deducted') return !!r.sub && r.sub.score < r.sub.max;
+        return true;
+      });
+    }
+
+    function renderDetailTable() {
+      var list = getDetailRows();
+      var cntEl = view.querySelector('#detail-sub-count');
+      if (cntEl) cntEl.textContent = '显示 ' + list.length + ' / ' + roster.length + ' 名学生';
+      var box = view.querySelector('#detail-sub-box');
+      if (!list.length) {
+        box.innerHTML = '<div class="empty"><div class="ic">空</div><h4>当前筛选条件下暂无记录</h4><p>切换状态胶囊可查看其他学生情况</p></div>';
+        return;
+      }
+      var rowsHTML = list.map(function (item) {
+        var stu = item.student;
+        var s = item.sub;
+        if (!s) {
+          return '<tr>'
+            + '<td><div class="cell-strong">' + esc(stu.name) + '</div><div class="cell-sub mono">' + esc(stu.no || '—') + '</div></td>'
+            + '<td class="muted">未提交</td>'
+            + '<td class="mono muted">—</td>'
+            + '<td><span class="badge">未提交</span></td>'
+            + '<td><div class="td-actions"><span class="muted" style="font-size:13px">等待提交</span></div></td>'
+            + '</tr>';
+        }
+        return '<tr>'
+          + '<td><div class="cell-strong">' + esc(stu.name) + '</div><div class="cell-sub mono">' + esc(stu.no || '—') + '</div></td>'
+          + '<td>' + fmtTime(s.submittedAt) + '<div class="cell-sub">用时 ' + fmtDuration(s.elapsed) + '</div></td>'
+          + '<td><div class="row" style="gap:10px"><span class="mono" style="font-weight:700;color:' + (s.score >= s.max ? 'var(--ok)' : 'var(--ink)') + '">' + s.score + '</span>'
+          + '<div class="bar' + (s.score >= s.max ? ' ok' : '') + '" style="flex:1;min-width:72px"><i style="width:' + Math.round(s.score / Math.max(1, s.max) * 100) + '%"></i></div></div></td>'
+          + '<td>' + scoreBadge(s.score, s.max) + '</td>'
+          + '<td><div class="td-actions"><button class="btn btn-ghost btn-sm" data-file="' + s.id + '">查看代码</button></div></td>'
+          + '</tr>';
+      }).join('');
+
+      box.innerHTML = '<div class="table-wrap"><table class="tb"><thead><tr>'
+        + '<th>学生</th><th>提交时间</th><th>得分</th><th>状态</th><th style="text-align:right">操作</th>'
+        + '</tr></thead><tbody>' + rowsHTML + '</tbody></table></div>';
+
+      box.querySelectorAll('[data-file]').forEach(function (btn) {
+        btn.onclick = function () { showSubmission(btn.dataset.file); };
+      });
+    }
+
+    view.querySelectorAll('#detail-status-chips .chip').forEach(function (ch) {
+      ch.onclick = function () {
+        detailFilter = ch.dataset.df;
+        view.querySelectorAll('#detail-status-chips .chip').forEach(function (x) {
+          x.classList.toggle('active', x === ch);
+        });
+        renderDetailTable();
+      };
+    });
+
+    view.querySelector('#export-detail-csv').onclick = function () {
+      var list = getDetailRows();
+      if (!list.length) {
+        toast('当前筛选条件下暂无可导出的学生记录', 'err');
+        return;
+      }
+      var headers = ['学生', '学号', '班级', '提交状态', '提交时间', '用时', '得分', '满分', '主要扣分'];
+      var rows = list.map(function (item) {
+        var stu = item.student;
+        var s = item.sub;
+        if (!s) {
+          return [stu.name, stu.no || '—', a.className, '未提交', '—', '—', '—', a.totalScore, '—'];
+        }
+        var j = s.judge || {};
+        var deduct = (j.items || []).filter(function (i) { return i.deduction < 0; }).map(function (i) { return i.label; }).join('；');
+        return [
+          stu.name,
+          stu.no || '—',
+          a.className,
+          '已提交',
+          fmtTime(s.submittedAt),
+          fmtDuration(s.elapsed),
+          s.score,
+          s.max,
+          deduct || '无扣分'
+        ];
+      });
+      var safeTitle = String(a.title || '作业').replace(/[\\/:*?"<>|]/g, '_');
+      downloadCSV('码尺-' + safeTitle + '-' + a.className + '-' + csvDateTag() + '.csv', headers, rows);
+      toast('已导出《' + a.title + '》CSV（共 ' + rows.length + ' 条记录）', 'ok');
+    };
 
     view.querySelector('#back').onclick = function () {
       location.hash = '#/' + (isExam ? 'teacher/exam' : 'teacher/homework');
     };
-    view.querySelectorAll('[data-file]').forEach(function (btn) {
-      btn.onclick = function () { showSubmission(btn.dataset.file); };
-    });
+
+    renderDetailTable();
   }
 
   function showSubmission(subId) {
@@ -1584,45 +1884,88 @@
 
   function pageStudentList(view, user, type) {
     var isExam = type === 'exam';
-    var list = Store.listAssignments({ type: type, className: user.className });
-
-    var cards = list.map(function (a) {
-      var sub = Store.findSubmission(a.id, user.id);
-      var expired = a.deadline < Date.now();
-      var badge = sub ? scoreBadge(sub.score, sub.max)
-        : expired ? '<span class="badge">已截止</span>'
-        : '<span class="badge info dot">待完成</span>';
-      var action = sub
-        ? '<button class="btn btn-ghost btn-sm" data-view="' + a.id + '">查看结果</button>'
-        : expired
-          ? '<button class="btn btn-ghost btn-sm" disabled>已截止</button>'
-          : '<button class="btn btn-primary btn-sm" data-do="' + a.id + '">' + (isExam ? '开始考试 →' : '开始作答 →') + '</button>';
-
-      return '<div class="work-card">'
-        + '<div class="row"><span class="tag-lang">' + langName(a.language) + '</span>' + badge
-        + '<span class="spacer"></span>'
-        + (a.duration ? '<span class="meta-time">限时 ' + a.duration + ' 分钟</span>' : '') + '</div>'
-        + '<h4>' + esc(a.title) + '</h4>'
-        + '<div class="desc">' + esc(a.description) + '</div>'
-        + '<div class="foot"><span class="meta-time">截止 ' + fmtTime(a.deadline) + '</span>'
-        + '<span class="spacer"></span>' + action + '</div>'
-        + '</div>';
-    }).join('');
+    var allList = Store.listAssignments({ type: type, className: user.className });
+    var stFilter = 'all';
 
     view.innerHTML = ''
       + pageHeadHTML('学生空间 · ' + (user.className || '信息学部'),
           isExam ? '考试中心' : '编程作业',
           isExam ? '限时作答，交卷即时出分并沉淀过程记录' : '在线完成编程实验任务，提交即得详细评分与反馈')
-      + (list.length
-          ? '<div class="sub-grid">' + cards + '</div>'
-          : '<div class="card"><div class="card-body"><div class="empty"><div class="ic">空</div><h4>暂无' + (isExam ? '考试' : '作业') + '</h4><p>老师发布后会显示在这里</p></div></div></div>');
+      + (allList.length
+          ? '<div class="chips" id="stu-status-chips">'
+            + '<button type="button" class="chip active" data-sf="all">全部</button>'
+            + '<button type="button" class="chip" data-sf="todo">待完成</button>'
+            + '<button type="button" class="chip" data-sf="done">已完成</button>'
+            + '<button type="button" class="chip" data-sf="expired">已截止</button>'
+            + '</div>'
+          : '')
+      + '<div id="stu-work-box"></div>';
 
-    view.querySelectorAll('[data-do]').forEach(function (btn) {
-      btn.onclick = function () { location.hash = '#/student/work/' + btn.dataset.do; };
+    function renderCards() {
+      var now = Date.now();
+      var list = allList.filter(function (a) {
+        if (stFilter === 'all') return true;
+        var sub = Store.findSubmission(a.id, user.id);
+        var expired = a.deadline < now;
+        if (stFilter === 'done') return !!sub;
+        if (stFilter === 'todo') return !sub && !expired;
+        if (stFilter === 'expired') return !sub && expired;
+        return true;
+      });
+
+      var box = view.querySelector('#stu-work-box');
+      if (!list.length) {
+        box.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><div class="ic">空</div>'
+          + '<h4>' + (allList.length ? '当前状态下暂无' : '暂无') + (isExam ? '考试' : '作业') + '</h4>'
+          + '<p>' + (allList.length ? '可切换上方状态胶囊查看全部题目' : '老师发布后会显示在这里') + '</p></div></div></div>';
+        refreshFX(box);
+        return;
+      }
+
+      var cards = list.map(function (a) {
+        var sub = Store.findSubmission(a.id, user.id);
+        var expired = a.deadline < now;
+        var badge = sub ? scoreBadge(sub.score, sub.max)
+          : expired ? '<span class="badge">已截止</span>'
+          : '<span class="badge info dot">待完成</span>';
+        var action = sub
+          ? '<button class="btn btn-ghost btn-sm" data-view="' + a.id + '">查看结果</button>'
+          : expired
+            ? '<button class="btn btn-ghost btn-sm" disabled>已截止</button>'
+            : '<button class="btn btn-primary btn-sm" data-do="' + a.id + '">' + (isExam ? '开始考试 →' : '开始作答 →') + '</button>';
+
+        return '<div class="work-card">'
+          + '<div class="row"><span class="tag-lang">' + langName(a.language) + '</span>' + badge
+          + '<span class="spacer"></span>'
+          + (a.duration ? '<span class="meta-time">限时 ' + a.duration + ' 分钟</span>' : '') + '</div>'
+          + '<h4>' + esc(a.title) + '</h4>'
+          + '<div class="desc">' + esc(a.description) + '</div>'
+          + '<div class="foot"><span class="meta-time">截止 ' + fmtTime(a.deadline) + '</span>'
+          + '<span class="spacer"></span>' + action + '</div>'
+          + '</div>';
+      }).join('');
+
+      box.innerHTML = '<div class="sub-grid">' + cards + '</div>';
+      box.querySelectorAll('[data-do]').forEach(function (btn) {
+        btn.onclick = function () { location.hash = '#/student/work/' + btn.dataset.do; };
+      });
+      box.querySelectorAll('[data-view]').forEach(function (btn) {
+        btn.onclick = function () { location.hash = '#/student/work/' + btn.dataset.view; };
+      });
+      refreshFX(box);
+    }
+
+    view.querySelectorAll('#stu-status-chips .chip').forEach(function (ch) {
+      ch.onclick = function () {
+        stFilter = ch.dataset.sf;
+        view.querySelectorAll('#stu-status-chips .chip').forEach(function (x) {
+          x.classList.toggle('active', x === ch);
+        });
+        renderCards();
+      };
     });
-    view.querySelectorAll('[data-view]').forEach(function (btn) {
-      btn.onclick = function () { location.hash = '#/student/work/' + btn.dataset.view; };
-    });
+
+    renderCards();
   }
 
   /* -------------------------------------------------- 答题页 */
