@@ -7,6 +7,9 @@
 (function () {
   'use strict';
 
+  // 优先经由 js/api.js 适配层访问数据，后续切换真实后端时调用方无需改动
+  var Store = window.Api || window.Store;
+
   var app = document.getElementById('app');
   var modalRoot = document.getElementById('modal-root');
   var toastRoot = document.getElementById('toast-root');
@@ -599,9 +602,11 @@
     return 'cr_draft_' + userId + '_' + assignmentId;
   }
   function loadDraft(userId, assignmentId) {
+    if (Store && Store.drafts) return Store.drafts.load(userId, assignmentId);
     return prefRead(draftKey(userId, assignmentId));
   }
   function saveDraft(userId, assignmentId, data) {
+    if (Store && Store.drafts) return Store.drafts.save(userId, assignmentId, data);
     var payload = {
       code: data.code || '',
       language: data.language || 'c',
@@ -611,13 +616,16 @@
     return payload;
   }
   function clearDraft(userId, assignmentId) {
+    if (Store && Store.drafts) { Store.drafts.clear(userId, assignmentId); return; }
     prefRemove(draftKey(userId, assignmentId));
   }
   function getLastLang(userId) {
+    if (Store && Store.prefs) return Store.prefs.getLastLang(userId);
     var v = prefRead('cr_last_lang_' + userId);
     return (v === 'c' || v === 'cpp' || v === 'java' || v === 'python') ? v : '';
   }
   function setLastLang(userId, lang) {
+    if (Store && Store.prefs) { Store.prefs.setLastLang(userId, lang); return; }
     if (lang === 'c' || lang === 'cpp' || lang === 'java' || lang === 'python') {
       prefWrite('cr_last_lang_' + userId, lang);
     }
