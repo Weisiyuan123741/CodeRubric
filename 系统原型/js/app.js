@@ -1,5 +1,5 @@
 /* ==========================================================================
-   码尺 CodeRubric · 前端应用
+   码尺 CodeRubric · 前端应用（液态玻璃 · 顶部导航产品版）
    路由：#/{role}/{module}/...
    角色：student / teacher / admin
    ========================================================================== */
@@ -10,6 +10,534 @@
   var app = document.getElementById('app');
   var modalRoot = document.getElementById('modal-root');
   var toastRoot = document.getElementById('toast-root');
+  var svgUid = 0;
+
+  var CHEVRON_SVG = '<svg class="dropdown-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>';
+
+  /* ================================================================
+     十大现代前端高级交互引擎
+     自定义光标 / 液态聚光灯 / 3D 倾斜卡片 / 磁吸按钮 / 滚动渐显 /
+     导航吸顶与进度条 / 平滑滚动 / 回到顶部进度环 / 下拉菜单 / 悬停反馈
+     ================================================================ */
+  var fxState = {
+    initialized: false,
+    cursorEnabled: true,
+    isFinePointer: false,
+    reduceMotion: false,
+    mx: -200,
+    my: -200,
+    rx: -200,
+    ry: -200,
+    cursorVisible: false,
+    observer: null,
+    scrollTicking: false
+  };
+
+  function initGlobalFX() {
+    if (fxState.initialized) return;
+    fxState.initialized = true;
+
+    fxState.isFinePointer = !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+    fxState.reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+    initCustomCursor();
+
+    window.addEventListener('scroll', scheduleScrollUI, { passive: true });
+    window.addEventListener('resize', scheduleScrollUI, { passive: true });
+
+    var backBtn = document.getElementById('back-to-top');
+    if (backBtn) {
+      backBtn.onclick = function () {
+        window.scrollTo({ top: 0, behavior: fxState.reduceMotion ? 'auto' : 'smooth' });
+      };
+      bindMagnetic(backBtn);
+      if (window.LiquidGlass) {
+        LiquidGlass.attach(backBtn, {
+          radius: 'pill',
+          refraction: 0.82,
+          magnification: 1.08,
+          thickness: 14,
+          curvature: 1.9,
+          blur: 6,
+          opacity: 0.84,
+          specular: 0.90,
+          dispersion: 0.24
+        });
+      }
+    }
+
+    document.addEventListener('click', function (e) {
+      document.querySelectorAll('.dropdown.is-open').forEach(function (dd) {
+        if (!dd.contains(e.target)) dd.classList.remove('is-open');
+      });
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeAllDropdowns();
+    });
+
+    updateScrollUI();
+  }
+
+  function closeAllDropdowns() {
+    document.querySelectorAll('.dropdown.is-open').forEach(function (dd) {
+      dd.classList.remove('is-open');
+    });
+  }
+
+  function setCustomCursorEnabled(enabled) {
+    fxState.cursorEnabled = !!enabled;
+    var active = fxState.cursorEnabled && fxState.isFinePointer && !fxState.reduceMotion;
+    document.body.classList.toggle('fx-cursor-on', active);
+    if (!active) {
+      var ring = document.getElementById('cursor-ring');
+      var dot = document.getElementById('cursor-dot');
+      if (ring) ring.classList.remove('is-visible');
+      if (dot) dot.classList.remove('is-visible');
+    }
+  }
+
+  function initCustomCursor() {
+    var ring = document.getElementById('cursor-ring');
+    var dot = document.getElementById('cursor-dot');
+    if (!ring || !dot) return;
+
+    setCustomCursorEnabled(true);
+    if (!fxState.isFinePointer || fxState.reduceMotion) return;
+
+    var interactiveSel = 'button, a, .topnav-link, .dropdown-trigger, .dropdown-item, .chip, .chat-chip, .work-card, .preview-card, .stat, .x, input[type="checkbox"]';
+    var textSel = 'input:not([type="checkbox"]):not([type="button"]):not([type="submit"]), textarea, select, pre, code';
+    var darkSel = '.editor, .btn-primary, .chat-trigger';
+
+    document.addEventListener('mousemove', function (e) {
+      if (!fxState.cursorEnabled) return;
+      fxState.mx = e.clientX;
+      fxState.my = e.clientY;
+      if (!fxState.cursorVisible) {
+        fxState.rx = fxState.mx;
+        fxState.ry = fxState.my;
+        fxState.cursorVisible = true;
+        ring.classList.add('is-visible');
+        dot.classList.add('is-visible');
+      }
+      dot.style.transform = 'translate3d(' + fxState.mx + 'px,' + fxState.my + 'px,0)';
+
+      var target = e.target;
+      var overText = target && target.closest ? !!target.closest(textSel) : false;
+      var overHover = !overText && target && target.closest ? !!target.closest(interactiveSel) : false;
+      var overDark = target && target.closest ? !!target.closest(darkSel) : false;
+
+      ring.classList.toggle('is-hidden', overText);
+      dot.classList.toggle('is-hidden', overText);
+      ring.classList.toggle('is-hover', overHover);
+      dot.classList.toggle('is-hover', overHover);
+      ring.classList.toggle('is-dark', overDark);
+      dot.classList.toggle('is-dark', overDark);
+    }, { passive: true });
+
+    document.addEventListener('mousedown', function () {
+      if (!fxState.cursorEnabled) return;
+      ring.classList.add('is-down');
+    });
+    document.addEventListener('mouseup', function () {
+      ring.classList.remove('is-down');
+    });
+    document.addEventListener('mouseleave', function () {
+      fxState.cursorVisible = false;
+      ring.classList.remove('is-visible');
+      dot.classList.remove('is-visible');
+    });
+
+    function tick() {
+      if (fxState.cursorEnabled && fxState.cursorVisible) {
+        fxState.rx += (fxState.mx - fxState.rx) * 0.16;
+        fxState.ry += (fxState.my - fxState.ry) * 0.16;
+        ring.style.transform = 'translate3d(' + fxState.rx.toFixed(1) + 'px,' + fxState.ry.toFixed(1) + 'px,0)';
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  function scheduleScrollUI() {
+    if (fxState.scrollTicking) return;
+    fxState.scrollTicking = true;
+    requestAnimationFrame(function () {
+      fxState.scrollTicking = false;
+      updateScrollUI();
+    });
+  }
+
+  function updateScrollUI() {
+    var scrollY = window.scrollY || window.pageYOffset || 0;
+    var docH = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    var ratio = Math.min(1, Math.max(0, scrollY / docH));
+
+    var topbarWrap = app.querySelector('.topbar-wrap');
+    var topbar = app.querySelector('.topbar');
+    var isScrolled = scrollY > 8;
+    if (topbarWrap) topbarWrap.classList.toggle('is-scrolled', isScrolled);
+    if (topbar) {
+      topbar.classList.toggle('is-scrolled', isScrolled);
+      var bar = topbar.querySelector('#scroll-progress');
+      if (bar) bar.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
+    }
+
+    var backBtn = document.getElementById('back-to-top');
+    if (backBtn) {
+      backBtn.classList.toggle('show', scrollY > 150);
+      var fill = backBtn.querySelector('.ring-fill');
+      if (fill) {
+        var circ = 128.8;
+        fill.style.strokeDashoffset = (circ * (1 - ratio)).toFixed(2);
+      }
+    }
+  }
+
+  function bindSpotlight(el) {
+    if (!el || el.dataset.fxSpot) return;
+    el.dataset.fxSpot = '1';
+    el.addEventListener('mousemove', function (e) {
+      var rect = el.getBoundingClientRect();
+      el.style.setProperty('--mx', (e.clientX - rect.left) + 'px');
+      el.style.setProperty('--my', (e.clientY - rect.top) + 'px');
+    }, { passive: true });
+    el.addEventListener('mouseleave', function () {
+      el.style.setProperty('--mx', '-400px');
+      el.style.setProperty('--my', '-400px');
+    });
+  }
+
+  function bindTilt(el) {
+    if (!el || el.dataset.fxTilt || fxState.reduceMotion || !fxState.isFinePointer) return;
+    el.dataset.fxTilt = '1';
+    var maxTilt = 6.5;
+    el.addEventListener('mouseenter', function () {
+      el.classList.add('is-tilting');
+    });
+    el.addEventListener('mousemove', function (e) {
+      var rect = el.getBoundingClientRect();
+      var px = (e.clientX - rect.left) / rect.width;
+      var py = (e.clientY - rect.top) / rect.height;
+      var rx = (0.5 - py) * maxTilt * 2;
+      var ry = (px - 0.5) * maxTilt * 2;
+      el.style.transform = 'perspective(900px) rotateX(' + rx.toFixed(2) + 'deg) rotateY(' + ry.toFixed(2) + 'deg) translateY(-4px)';
+    }, { passive: true });
+    el.addEventListener('mouseleave', function () {
+      el.classList.remove('is-tilting');
+      el.style.transform = '';
+    });
+  }
+
+  function bindMagnetic(el) {
+    if (!el || el.dataset.fxMag || fxState.reduceMotion || !fxState.isFinePointer) return;
+    el.dataset.fxMag = '1';
+    var strength = 8;
+    el.addEventListener('mouseenter', function () {
+      if (el.disabled) return;
+      el.classList.add('is-magnetizing');
+    });
+    el.addEventListener('mousemove', function (e) {
+      if (el.disabled) return;
+      var rect = el.getBoundingClientRect();
+      var dx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+      var dy = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+      el.style.transform = 'translate3d(' + (dx * strength).toFixed(1) + 'px,' + (dy * strength).toFixed(1) + 'px,0)';
+    }, { passive: true });
+    el.addEventListener('mouseleave', function () {
+      el.classList.remove('is-magnetizing');
+      el.style.transform = '';
+    });
+  }
+
+  function bindReveal(root) {
+    var nodes = root.querySelectorAll('.reveal:not(.is-visible)');
+    if (!nodes.length) return;
+
+    if (fxState.reduceMotion || !window.IntersectionObserver) {
+      nodes.forEach(function (n) { n.classList.add('is-visible'); });
+      return;
+    }
+
+    if (fxState.observer) fxState.observer.disconnect();
+    fxState.observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          fxState.observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.05, rootMargin: '0px 0px -12px 0px' });
+
+    nodes.forEach(function (n, idx) {
+      n.style.transitionDelay = Math.min(idx * 50, 240) + 'ms';
+      fxState.observer.observe(n);
+    });
+  }
+
+  function refreshFX(root) {
+    var scope = root || app;
+    if (window.LiquidGlass) {
+      LiquidGlass.cleanupDetached();
+
+      // 1. 悬浮顶部导航栏同级高透明玻璃底层（圆角自动跟随响应式 CSS，避免窄屏切边）
+      var topbarBg = scope.querySelector('#topbar-glass-bg');
+      if (topbarBg) {
+        LiquidGlass.attach(topbarBg, {
+          radius: 'auto',
+          refraction: 0.96,
+          magnification: 1.07,
+          thickness: 20,
+          curvature: 1.95,
+          blur: 0.25,
+          opacity: 0.06,
+          specular: 0.90,
+          dispersion: 0.36,
+          interactive: false
+        });
+      }
+
+      // 2. 指标卡 / 作业卡 / 登录预览卡：对齐验收台高透明水滴透镜参数（opacity 0.08 + 明显折射与微色散）
+      scope.querySelectorAll('.stat, .work-card, .preview-card').forEach(function (el) {
+        LiquidGlass.attach(el, {
+          radius: 24,
+          refraction: 1.02,
+          magnification: 1.08,
+          thickness: 24,
+          curvature: 1.9,
+          blur: 0.25,
+          opacity: 0.08,
+          specular: 0.90,
+          dispersion: 0.42
+        });
+      });
+
+      // 3. 主内容玻璃卡片（时间线 / 五维雷达 / 表格 / 表单 / 登录卡）：高透明清澈折射玻璃
+      scope.querySelectorAll('.card, .login-card').forEach(function (el) {
+        LiquidGlass.attach(el, {
+          radius: 26,
+          refraction: 0.98,
+          magnification: 1.04,
+          thickness: 26,
+          curvature: 1.9,
+          blur: 0.35,
+          opacity: 0.09,
+          specular: 0.88,
+          dispersion: 0.38,
+          interactive: true
+        });
+      });
+
+      // 4. 编辑器顶栏内嵌 AI 助教按钮：深空晶蓝液态玻璃药丸
+      scope.querySelectorAll('.chat-trigger').forEach(function (btn) {
+        LiquidGlass.attach(btn, {
+          radius: 'pill',
+          refraction: 0.72,
+          magnification: 1.06,
+          thickness: 10,
+          curvature: 2.0,
+          blur: 0,
+          opacity: 0.16,
+          specular: 0.88,
+          dispersion: 0.24
+        });
+      });
+
+      // 5. 下拉菜单：兼具真实边缘折射与清晰对比度
+      scope.querySelectorAll('.dropdown-menu').forEach(function (menu) {
+        LiquidGlass.attach(menu, {
+          radius: 18,
+          refraction: 0.68,
+          magnification: 1.04,
+          thickness: 18,
+          curvature: 1.75,
+          blur: 3.4,
+          opacity: 0.68,
+          specular: 0.76,
+          dispersion: 0.24,
+          interactive: false
+        });
+      });
+    }
+
+    scope.querySelectorAll('.stat, .work-card, .preview-card').forEach(function (el) {
+      el.classList.add('tilt-card');
+      bindTilt(el);
+    });
+    scope.querySelectorAll('.btn-primary, .chat-trigger, .magnetic').forEach(function (el) {
+      el.classList.add('magnetic');
+      bindMagnetic(el);
+    });
+    scope.querySelectorAll('.stat, .card, .work-card, .preview-card, .tl-item').forEach(function (el) {
+      el.classList.add('reveal');
+    });
+    bindReveal(scope);
+    updateScrollUI();
+  }
+
+  /* ================================================================
+     原生 SVG 数据可视化：五维能力雷达图 & 环形分数仪表盘
+     ================================================================ */
+  function radarSVG(list, compact) {
+    svgUid++;
+    var gid = 'radarGrad' + svgUid;
+    var size = compact ? 240 : 300;
+    var cx = size / 2;
+    var cy = size / 2 + 4;
+    var rMax = compact ? 74 : 96;
+    var count = list.length || 5;
+    var rings = [0.25, 0.5, 0.75, 1];
+
+    function pt(i, ratio) {
+      var ang = -Math.PI / 2 + (Math.PI * 2 * i / count);
+      return {
+        x: cx + Math.cos(ang) * rMax * ratio,
+        y: cy + Math.sin(ang) * rMax * ratio
+      };
+    }
+
+    var gridHTML = rings.map(function (ratio) {
+      var pts = [];
+      for (var i = 0; i < count; i++) {
+        var p = pt(i, ratio);
+        pts.push(p.x.toFixed(1) + ',' + p.y.toFixed(1));
+      }
+      return '<polygon points="' + pts.join(' ') + '" fill="' + (ratio === 1 ? 'rgba(255,255,255,0.28)' : 'none')
+        + '" stroke="rgba(37,99,235,' + (ratio === 1 ? '0.24' : '0.14') + ')" stroke-width="1"/>';
+    }).join('');
+
+    var axisHTML = '';
+    var dataPts = [];
+    var dotsHTML = '';
+    var labelsHTML = '';
+
+    for (var i = 0; i < count; i++) {
+      var item = list[i];
+      var val = Math.max(0, Math.min(100, Number(item.value || 0)));
+      var outer = pt(i, 1);
+      axisHTML += '<line x1="' + cx + '" y1="' + cy + '" x2="' + outer.x.toFixed(1) + '" y2="' + outer.y.toFixed(1)
+        + '" stroke="rgba(37,99,235,0.16)" stroke-width="1"/>';
+
+      var dp = pt(i, Math.max(0.08, val / 100));
+      dataPts.push(dp.x.toFixed(1) + ',' + dp.y.toFixed(1));
+      dotsHTML += '<circle cx="' + dp.x.toFixed(1) + '" cy="' + dp.y.toFixed(1)
+        + '" r="4.6" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.4"/>';
+
+      var lp = pt(i, compact ? 1.28 : 1.25);
+      var anchor = Math.abs(lp.x - cx) < 12 ? 'middle' : (lp.x > cx ? 'start' : 'end');
+      var dy = lp.y < cy - rMax * 0.6 ? -4 : (lp.y > cy + rMax * 0.6 ? 12 : 4);
+      labelsHTML += '<text x="' + lp.x.toFixed(1) + '" y="' + (lp.y + dy).toFixed(1) + '" text-anchor="' + anchor + '">'
+        + esc(item.label) + '</text>';
+      if (!compact) {
+        labelsHTML += '<text class="radar-score-txt" x="' + lp.x.toFixed(1) + '" y="' + (lp.y + dy + 15).toFixed(1) + '" text-anchor="' + anchor + '">'
+          + val + '分</text>';
+      }
+    }
+
+    return '<div class="radar-wrap">'
+      + '<svg class="radar-svg" viewBox="0 0 ' + size + ' ' + size + '" aria-label="五维能力雷达图">'
+      + '<defs><linearGradient id="' + gid + '" x1="0%" y1="0%" x2="100%" y2="100%">'
+      + '<stop offset="0%" stop-color="#0071E3" stop-opacity="0.22"/>'
+      + '<stop offset="100%" stop-color="#0F172A" stop-opacity="0.10"/>'
+      + '</linearGradient></defs>'
+      + gridHTML + axisHTML
+      + '<polygon class="radar-poly" points="' + dataPts.join(' ') + '" fill="url(#' + gid + ')" stroke="#0071E3" stroke-width="2.2" stroke-linejoin="round"/>'
+      + dotsHTML + labelsHTML
+      + '</svg></div>';
+  }
+
+  function scoreGaugeSVG(score, max) {
+    svgUid++;
+    var gid = 'scoreGrad' + svgUid;
+    var s = Number(score || 0);
+    var m = Number(max || 100) || 100;
+    var pct = Math.max(0, Math.min(1, s / m));
+    var pass = s >= m;
+    var low = s < 60;
+    var r = 50;
+    var circ = 2 * Math.PI * r;
+    var offset = circ * (1 - pct);
+    var c1 = pass ? '#15803D' : low ? '#BE123C' : '#0071E3';
+    var c2 = pass ? '#16A34A' : low ? '#E11D48' : '#005FCC';
+
+    return '<div class="score-gauge">'
+      + '<svg viewBox="0 0 120 120" aria-hidden="true">'
+      + '<defs><linearGradient id="' + gid + '" x1="0%" y1="0%" x2="100%" y2="100%">'
+      + '<stop offset="0%" stop-color="' + c1 + '"/><stop offset="100%" stop-color="' + c2 + '"/>'
+      + '</linearGradient></defs>'
+      + '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="rgba(15,23,42,0.10)" stroke-width="10"/>'
+      + '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="url(#' + gid + ')" stroke-width="10" stroke-linecap="round"'
+      + ' stroke-dasharray="' + circ.toFixed(1) + '" stroke-dashoffset="' + offset.toFixed(1) + '"/>'
+      + '</svg>'
+      + '<div class="score-gauge-center">'
+      + '<span class="score-gauge-num ' + (pass ? 'pass' : low ? 'fail' : '') + '">' + s + '</span>'
+      + '<span class="score-gauge-max">/ ' + m + '</span>'
+      + '</div></div>';
+  }
+
+  function statCardHTML(label, valueHTML, iconKey, isAccent) {
+    return '<div class="stat' + (isAccent ? ' accent' : '') + '">'
+      + '<div class="stat-top"><span class="k">' + esc(label) + '</span>'
+      + '<span class="stat-ic">' + (ICONS[iconKey] || '') + '</span></div>'
+      + '<div class="v">' + valueHTML + '</div>'
+      + '</div>';
+  }
+
+  function pageHeadHTML(eyebrow, title, desc, actionsHTML) {
+    return '<div class="page-head">'
+      + '  <div>'
+      + '    <div class="page-eyebrow">' + esc(eyebrow) + '</div>'
+      + '    <h2>' + esc(title) + '</h2>'
+      + (desc ? '    <p>' + esc(desc) + '</p>' : '')
+      + '  </div>'
+      + (actionsHTML ? '  <div class="actions">' + actionsHTML + '</div>' : '')
+      + '</div>';
+  }
+
+  /* ================================================================
+     下拉菜单构建器
+     ================================================================ */
+  function dropdownHTML(opts) {
+    var align = opts.align === 'right' ? ' align-right' : '';
+    var itemsHTML = opts.items.map(function (it) {
+      if (it.divider) return '<div class="dropdown-divider"></div>';
+      var cls = 'dropdown-item' + (it.selected ? ' is-selected' : '') + (it.danger ? ' is-danger' : '');
+      var right = it.badge ? '<span class="dropdown-badge">' + esc(it.badge) + '</span>'
+        : it.selected ? '<span class="check">&#10003;</span>' : '';
+      return '<button type="button" class="' + cls + '" data-dd-val="' + esc(it.value) + '">'
+        + '<span>' + esc(it.label) + '</span>' + right + '</button>';
+    }).join('');
+
+    return '<div class="dropdown' + align + '" id="' + esc(opts.id) + '">'
+      + '<button type="button" class="dropdown-trigger ' + esc(opts.triggerClass || '') + '" data-dd-trigger>'
+      + '<span data-dd-label>' + opts.triggerHTML + '</span>'
+      + CHEVRON_SVG
+      + '</button>'
+      + '<div class="dropdown-menu">'
+      + (opts.headerHTML ? '<div class="dropdown-header">' + opts.headerHTML + '</div>' : '')
+      + itemsHTML
+      + '</div></div>';
+  }
+
+  function bindDropdown(container, id, onSelect) {
+    var dd = container.querySelector('#' + id);
+    if (!dd) return null;
+    var trigger = dd.querySelector('[data-dd-trigger]');
+    trigger.onclick = function (e) {
+      e.stopPropagation();
+      var wasOpen = dd.classList.contains('is-open');
+      closeAllDropdowns();
+      if (!wasOpen) dd.classList.add('is-open');
+    };
+    dd.querySelectorAll('[data-dd-val]').forEach(function (btn) {
+      btn.onclick = function (e) {
+        e.stopPropagation();
+        var val = btn.dataset.ddVal;
+        dd.classList.remove('is-open');
+        if (onSelect) onSelect(val, btn, dd);
+      };
+    });
+    return dd;
+  }
 
   /* ================================================================
      通用工具
@@ -27,11 +555,6 @@
     var d = new Date(ts);
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
       + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
-  }
-
-  function fmtDate(ts) {
-    var d = new Date(ts);
-    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   }
 
   function toLocalInput(ts) {
@@ -61,7 +584,7 @@
     toastRoot.appendChild(el);
     setTimeout(function () {
       el.style.opacity = '0';
-      el.style.transform = 'translateX(12px)';
+      el.style.transform = 'translateX(16px)';
       el.style.transition = 'all .25s';
       setTimeout(function () { el.remove(); }, 260);
     }, 2600);
@@ -77,7 +600,26 @@
       + (opts.footer ? '<div class="modal-foot">' + opts.footer + '</div>' : '')
       + '</div>';
     modalRoot.appendChild(mask);
-    function close() { mask.remove(); document.removeEventListener('keydown', onKey); }
+    var modalEl = mask.querySelector('.modal');
+    if (window.LiquidGlass && modalEl) {
+      LiquidGlass.attach(modalEl, {
+        radius: 24,
+        refraction: 0.55,
+        magnification: 1.03,
+        thickness: 20,
+        curvature: 1.7,
+        blur: 4.5,
+        opacity: 0.80,
+        specular: 0.72,
+        dispersion: 0.18,
+        interactive: false
+      });
+    }
+    function close() {
+      if (window.LiquidGlass && modalEl) LiquidGlass.destroy(modalEl);
+      mask.remove();
+      document.removeEventListener('keydown', onKey);
+    }
     function onKey(e) { if (e.key === 'Escape') close(); }
     document.addEventListener('keydown', onKey);
     mask.addEventListener('click', function (e) {
@@ -90,7 +632,7 @@
     return new Promise(function (resolve) {
       var m = openModal({
         title: '操作确认',
-        body: '<p style="font-size:14px;line-height:1.8">' + esc(text) + '</p>',
+        body: '<p style="font-size:15px;line-height:1.8">' + esc(text) + '</p>',
         footer: '<button class="btn btn-ghost" data-no>取消</button>'
               + '<button class="btn btn-danger" data-yes>' + esc(okText || '确认') + '</button>'
       });
@@ -126,16 +668,17 @@
      导航配置
      ================================================================ */
   var ICONS = {
-    edit: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M11.3 2.3l2.4 2.4-8 8H3.3v-2.4l8-8z"/><path d="M9.7 3.9l2.4 2.4"/></svg>',
-    clock: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 4.6V8l2.4 1.6"/></svg>',
-    list: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 4h8M5 8h8M5 12h8M2.6 4h.01M2.6 8h.01M2.6 12h.01"/></svg>',
-    file: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 2.5H4.5v11h7v-8L9 2.5z"/><path d="M9 2.5v3h2.5"/></svg>',
-    star: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2l1.8 3.7 4 .5-2.9 2.8.8 4-3.7-2-3.7 2 .8-4L2.2 6.4l4-.5L8 2.2z"/></svg>',
-    users: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="6" r="2.4"/><path d="M1.8 13.2c.5-2.2 2.2-3.4 4.2-3.4s3.7 1.2 4.2 3.4"/><path d="M11 4.2a2 2 0 010 3.8M12.2 13.2c-.2-.9-.6-1.6-1.1-2.2"/></svg>',
-    lock: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.2" y="7" width="9.6" height="6.4" rx="1.4"/><path d="M5.4 7V5.2a2.6 2.6 0 015.2 0V7"/></svg>',
-    gear: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1"/></svg>',
-    chart: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 13.5h11"/><rect x="3.6" y="8" width="2.2" height="5.5"/><rect x="7" y="5" width="2.2" height="8.5"/><rect x="10.4" y="9.5" width="2.2" height="4"/></svg>',
-    route: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.6 4h4.2a2.2 2.2 0 010 4.4H6.2a2.2 2.2 0 000 4.4h4.2"/></svg>'
+    edit: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M11.3 2.3l2.4 2.4-8 8H3.3v-2.4l8-8z"/><path d="M9.7 3.9l2.4 2.4"/></svg>',
+    clock: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="8" cy="8" r="6"/><path d="M8 4.6V8l2.4 1.6"/></svg>',
+    list: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M5 4h8M5 8h8M5 12h8M2.6 4h.01M2.6 8h.01M2.6 12h.01"/></svg>',
+    file: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M9 2.5H4.5v11h7v-8L9 2.5z"/><path d="M9 2.5v3h2.5"/></svg>',
+    star: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M8 2.2l1.8 3.7 4 .5-2.9 2.8.8 4-3.7-2-3.7 2 .8-4L2.2 6.4l4-.5L8 2.2z"/></svg>',
+    users: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="6" cy="6" r="2.4"/><path d="M1.8 13.2c.5-2.2 2.2-3.4 4.2-3.4s3.7 1.2 4.2 3.4"/><path d="M11 4.2a2 2 0 010 3.8M12.2 13.2c-.2-.9-.6-1.6-1.1-2.2"/></svg>',
+    lock: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><rect x="3.2" y="7" width="9.6" height="6.4" rx="1.4"/><path d="M5.4 7V5.2a2.6 2.6 0 015.2 0V7"/></svg>',
+    gear: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1"/></svg>',
+    chart: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M2.5 13.5h11"/><rect x="3.6" y="8" width="2.2" height="5.5"/><rect x="7" y="5" width="2.2" height="8.5"/><rect x="10.4" y="9.5" width="2.2" height="4"/></svg>',
+    route: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.6 4h4.2a2.2 2.2 0 010 4.4H6.2a2.2 2.2 0 000 4.4h4.2"/></svg>',
+    bolt: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M9 1.8L3.4 9.2H8L7 14.2L12.6 6.8H8L9 1.8z"/></svg>'
   };
 
   var NAV = {
@@ -196,7 +739,7 @@
      启动
      ================================================================ */
   function boot() {
-    // 测试/截图用：?as=teacher|student|admin 自动登录
+    initGlobalFX();
     var params = new URLSearchParams(location.search);
     var as = params.get('as');
     if (as && !Store.currentUser()) {
@@ -204,119 +747,457 @@
       var pwd = as === 'admin' ? 'admin123' : '123456';
       if (map[as]) Store.login(map[as], pwd);
     }
-    window.addEventListener('hashchange', render);
+    window.addEventListener('hashchange', function () {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      render();
+    });
     render();
   }
 
   function render() {
     var user = Store.currentUser();
-    if (!user) { renderLogin(); return; }
-    renderShell(user);
+    if (!user) {
+      lastShellKey = '';
+      if (navSliderCtrl) { navSliderCtrl.destroy(); navSliderCtrl = null; }
+      renderLogin();
+      return;
+    }
+    var rebuilt = renderShell(user);
     route(user);
+    refreshFX(rebuilt ? app : app.querySelector('#view'));
   }
 
   /* ================================================================
-     登录页
+     登录页（液态玻璃产品官网风 + 实时 SVG 雷达与环形评分展示卡）
      ================================================================ */
   var loginRole = 'student';
 
   function renderLogin() {
+    var presetMap = {
+      student: { label: '学生演示', user: 'student1', pass: '123456' },
+      teacher: { label: '教师演示', user: 'teacher1', pass: '123456' },
+      admin: { label: '管理员演示', user: 'admin', pass: 'admin123' }
+    };
+    var cur = presetMap[loginRole] || presetMap.student;
+
+    var demoDropdown = dropdownHTML({
+      id: 'demo-role-dd',
+      align: 'right',
+      triggerHTML: esc(cur.label),
+      items: [
+        { value: 'student', label: '学生端 · 张浩', badge: 'student1', selected: loginRole === 'student' },
+        { value: 'teacher', label: '教师端 · 李明远', badge: 'teacher1', selected: loginRole === 'teacher' },
+        { value: 'admin', label: '管理员 · 王建国', badge: 'admin', selected: loginRole === 'admin' }
+      ]
+    });
+
+    var previewDims = [
+      { label: '问题定义', value: 84 },
+      { label: '方案设计', value: 88 },
+      { label: '实现调试', value: 92 },
+      { label: '实验验证', value: 86 },
+      { label: '表达反思', value: 78 }
+    ];
+
     app.innerHTML = ''
       + '<div class="login">'
-      + '  <div class="login-brand">'
+      + '  <header class="login-nav">'
       + '    <div class="brand-mark">'
       + '      <div class="brand-logo">码</div>'
-      + '      <div><div class="brand-name">码尺 CodeRubric</div><div class="brand-sub">SMART GRADING</div></div>'
+      + '      <div class="brand-name">码尺 CodeRubric</div>'
       + '    </div>'
-      + '    <div class="login-hero">'
+      + '    <span class="login-nav-badge">北京城市学院信息学部</span>'
+      + '  </header>'
+      + '  <main class="login-main">'
+      + '    <section class="login-hero">'
+      + '      <div class="page-eyebrow">AI 实践课程实验与过程评价平台</div>'
       + '      <h1>提交即出分<br><span>每一分都有据可查</span></h1>'
-      + '    </div>'
-      + '  </div>'
-      + '  <div class="login-panel">'
-      + '    <div class="login-card">'
-      + '      <h2>登录</h2>'
+      + '      <p>将自动判分、全过程轨迹采集与五维能力雷达融为一体，让编程实验评价更透明、更立体。</p>'
+      + '      <div class="preview-bento">'
+      + '        <div class="preview-card">'
+      + '          <div class="preview-head"><b>五维能力画像</b><span>过程驱动</span></div>'
+      + radarSVG(previewDims, true)
+      + '        </div>'
+      + '        <div class="preview-card preview-stack">'
+      + '          <div class="preview-head"><b>实时自动判分</b><span>18 ms</span></div>'
+      + '          <div style="display:flex;justify-content:center;padding:4px 0">' + scoreGaugeSVG(100, 100) + '</div>'
+      + '          <div class="preview-mini-list">'
+      + '            <div class="preview-mini-row"><span>语法与结构</span><strong>通过</strong></div>'
+      + '            <div class="preview-mini-row"><span>输出逐行比对</span><strong>100%</strong></div>'
+      + '          </div>'
+      + '        </div>'
+      + '      </div>'
+      + '    </section>'
+      + '    <section class="login-card">'
+      + '      <div class="login-card-top">'
+      + '        <h2>登录</h2>'
+      + demoDropdown
+      + '      </div>'
       + '      <form id="login-form" autocomplete="off">'
-      + '        <div class="field"><label>账号</label><input class="input" name="username" placeholder="请输入账号" value="' + (loginRole === 'admin' ? 'admin' : loginRole === 'teacher' ? 'teacher1' : 'student1') + '"></div>'
-      + '        <div class="field"><label>密码</label><input class="input" type="password" name="password" placeholder="请输入密码" value="' + (loginRole === 'admin' ? 'admin123' : '123456') + '"></div>'
-      + '        <button class="btn btn-primary btn-block" type="submit">进入系统</button>'
+      + '        <div class="field"><label>账号</label><input class="input" name="username" placeholder="请输入账号" value="' + esc(cur.user) + '"></div>'
+      + '        <div class="field"><label>密码</label><input class="input" type="password" name="password" placeholder="请输入密码" value="' + esc(cur.pass) + '"></div>'
+      + '        <button class="btn btn-primary btn-block magnetic" type="submit">进入系统 →</button>'
       + '      </form>'
-      + '    </div>'
-      + '  </div>'
+      + '    </section>'
+      + '  </main>'
+      + '  <footer class="login-footer">码尺 CodeRubric · 高校实践类课程智能评分与能力画像平台</footer>'
       + '</div>';
 
-    app.querySelector('#login-form').onsubmit = function (e) {
+    var form = app.querySelector('#login-form');
+    bindDropdown(app, 'demo-role-dd', function (val) {
+      loginRole = val;
+      var p = presetMap[val];
+      if (!p) return;
+      form.username.value = p.user;
+      form.password.value = p.pass;
+      var lbl = app.querySelector('#demo-role-dd [data-dd-label]');
+      if (lbl) lbl.textContent = p.label;
+      app.querySelectorAll('#demo-role-dd .dropdown-item').forEach(function (it) {
+        it.classList.toggle('is-selected', it.dataset.ddVal === val);
+      });
+    });
+
+    form.onsubmit = function (e) {
       e.preventDefault();
       var u = this.username.value, p = this.password.value;
       var res = Store.login(u, p);
       if (!res.ok) { toast(res.msg, 'err'); return; }
       var role = res.user.role;
-      location.hash = '#/'.slice(0, 0) + '#' + (firstAllowedPath(role) || homePath(role));
+      location.hash = '#' + (firstAllowedPath(role) || homePath(role));
       render();
     };
+
+    refreshFX(app);
   }
 
   /* ================================================================
-     框架
+     顶部悬浮液态玻璃导航框架 + 物理弹簧液态玻璃滑块（常驻复用不闪烁）
      ================================================================ */
+  var lastShellKey = '';
+  var navSliderCtrl = null;
+
+  function initNavSlider(topnav) {
+    if (navSliderCtrl) { navSliderCtrl.destroy(); navSliderCtrl = null; }
+    if (!topnav) return null;
+
+    var slider = document.createElement('div');
+    slider.className = 'topnav-slider';
+    slider.id = 'topnav-slider';
+    slider.setAttribute('aria-hidden', 'true');
+    topnav.appendChild(slider);
+
+    if (window.LiquidGlass) {
+      LiquidGlass.attach(slider, {
+        radius: 'pill',
+        refraction: 0.88,
+        magnification: 1.08,
+        thickness: 10,
+        curvature: 2.15,
+        blur: 0,
+        opacity: 0.04,
+        specular: 0.94,
+        dispersion: 0.30,
+        interactive: false
+      });
+    }
+
+    var sx = { val: 4, target: 4, vel: 0, k: 340, d: 26 };
+    var sw = { val: 96, target: 96, vel: 0, k: 340, d: 26 };
+    var sc = { val: 1, target: 1, vel: 0, k: 380, d: 22 };
+    var rafId = null;
+    var lastTime = 0;
+    var ready = false;
+    var scrubbing = false;
+    var moved = false;
+    var suppressClick = false;
+    var downX = 0;
+    var grabOffset = 0;
+    var previewLink = null;
+
+    function step(s, dt) {
+      var a = -s.k * (s.val - s.target) - s.d * s.vel;
+      s.vel += a * dt;
+      s.val += s.vel * dt;
+      if (Math.abs(s.val - s.target) < 0.05 && Math.abs(s.vel) < 0.05) {
+        s.val = s.target;
+        s.vel = 0;
+        return false;
+      }
+      return true;
+    }
+
+    function applySliderStyle() {
+      var stretchX = Math.min(0.06, Math.abs(sx.vel) * 0.00007);
+      var squashY = Math.min(0.025, Math.abs(sx.vel) * 0.00003);
+      var scaleX = sc.val * (1 + stretchX);
+      var scaleY = sc.val * (1 - squashY);
+      slider.style.width = Math.max(44, sw.val).toFixed(1) + 'px';
+      slider.style.transform = 'translate3d(' + sx.val.toFixed(2) + 'px,0,0) scale(' + scaleX.toFixed(4) + ',' + scaleY.toFixed(4) + ')';
+    }
+
+    function ensureLoop() {
+      if (rafId) return;
+      lastTime = performance.now();
+      function frame(now) {
+        var dt = Math.min(0.032, Math.max(0.004, (now - lastTime) / 1000));
+        lastTime = now;
+        var a1 = step(sx, dt);
+        var a2 = step(sw, dt);
+        var a3 = step(sc, dt);
+        applySliderStyle();
+        if (a1 || a2 || a3) {
+          rafId = requestAnimationFrame(frame);
+        } else {
+          rafId = null;
+        }
+      }
+      rafId = requestAnimationFrame(frame);
+    }
+
+    function moveTo(linkEl, immediate) {
+      if (!linkEl) return;
+      var targetX = linkEl.offsetLeft;
+      var targetW = linkEl.offsetWidth;
+      if (targetW < 10) return;
+
+      sx.target = targetX;
+      sw.target = targetW;
+      if (immediate || !ready) {
+        sx.val = targetX; sx.vel = 0;
+        sw.val = targetW; sw.vel = 0;
+        sc.val = 1; sc.target = 1; sc.vel = 0;
+        applySliderStyle();
+        ready = true;
+        slider.classList.add('is-ready');
+        if (window.LiquidGlass && slider.__lgInstance) {
+          requestAnimationFrame(function () {
+            if (slider.__lgInstance) slider.__lgInstance.rebuild(true);
+          });
+        }
+      } else {
+        ensureLoop();
+      }
+    }
+
+    function findLinkAtCenter(centerX) {
+      var links = topnav.querySelectorAll('.topnav-link');
+      var best = null;
+      var bestDist = Infinity;
+      links.forEach(function (lk) {
+        var mid = lk.offsetLeft + lk.offsetWidth * 0.5;
+        var dist = Math.abs(centerX - mid);
+        if (dist < bestDist) { bestDist = dist; best = lk; }
+      });
+      return best;
+    }
+
+    // 悬停高光随鼠标在滑块区域流动
+    function onNavHover(e) {
+      var sheen = slider.querySelector('.lg-sheen-layer');
+      if (!sheen) return;
+      var rect = slider.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      var hx = ((e.clientX - rect.left) / rect.width) * 100;
+      var hy = ((e.clientY - rect.top) / rect.height) * 100;
+      sheen.style.setProperty('--lg-hx', Math.max(0, Math.min(100, hx)).toFixed(1) + '%');
+      sheen.style.setProperty('--lg-hy', Math.max(0, Math.min(100, hy)).toFixed(1) + '%');
+      slider.classList.add('lg-hover');
+    }
+    function onNavLeave() {
+      slider.classList.remove('lg-hover');
+    }
+
+    // 按住并拖动液态玻璃滑块：实时折射沿途图标与文字，松手弹簧吸附并切换页面
+    function onMouseDown(e) {
+      if (e.button !== 0) return;
+      var rect = topnav.getBoundingClientRect();
+      var localX = e.clientX - rect.left;
+      downX = e.clientX;
+      moved = false;
+      scrubbing = true;
+      if (localX >= sx.val && localX <= sx.val + sw.val) {
+        grabOffset = localX - sx.val;
+      } else {
+        grabOffset = sw.val * 0.5;
+      }
+    }
+
+    function onMouseMove(e) {
+      if (!scrubbing) return;
+      if (!moved && Math.abs(e.clientX - downX) > 5) {
+        moved = true;
+        topnav.classList.add('is-scrubbing');
+        slider.classList.add('is-active-drag');
+        sc.target = 1.08;
+      }
+      if (!moved) return;
+      var rect = topnav.getBoundingClientRect();
+      var pad = 4;
+      var maxX = Math.max(pad, topnav.clientWidth - sw.val - pad);
+      var desiredX = Math.max(pad, Math.min(maxX, (e.clientX - rect.left) - grabOffset));
+      sx.target = desiredX;
+      var hovered = findLinkAtCenter(desiredX + sw.val * 0.5);
+      if (hovered) {
+        previewLink = hovered;
+        sw.target = hovered.offsetWidth;
+        topnav.querySelectorAll('.topnav-link').forEach(function (lk) {
+          lk.classList.toggle('active', lk === hovered);
+        });
+      }
+      ensureLoop();
+    }
+
+    function onMouseUp() {
+      if (!scrubbing) return;
+      scrubbing = false;
+      topnav.classList.remove('is-scrubbing');
+      slider.classList.remove('is-active-drag');
+      sc.target = 1.0;
+      if (moved) {
+        suppressClick = true;
+        setTimeout(function () { suppressClick = false; }, 60);
+        if (previewLink) {
+          moveTo(previewLink, false);
+          if (location.hash !== '#' + previewLink.dataset.path) {
+            location.hash = '#' + previewLink.dataset.path;
+          }
+        }
+        previewLink = null;
+      }
+      ensureLoop();
+    }
+
+    function onResize() {
+      var active = topnav.querySelector('.topnav-link.active');
+      if (active) moveTo(active, true);
+    }
+
+    topnav.addEventListener('mousemove', onNavHover, { passive: true });
+    topnav.addEventListener('mouseleave', onNavLeave);
+    topnav.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('resize', onResize, { passive: true });
+
+    return {
+      moveTo: moveTo,
+      shouldSuppressClick: function () { return suppressClick; },
+      destroy: function () {
+        if (rafId) cancelAnimationFrame(rafId);
+        topnav.removeEventListener('mousemove', onNavHover);
+        topnav.removeEventListener('mouseleave', onNavLeave);
+        topnav.removeEventListener('mousedown', onMouseDown);
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+        window.removeEventListener('resize', onResize);
+        if (window.LiquidGlass) LiquidGlass.destroy(slider);
+      }
+    };
+  }
+
   function renderShell(user) {
     var nav = NAV[user.role] || [];
-    var navHTML = nav.map(function (group) {
-      var items = group.items.filter(function (it) { return Store.can(user.role, it.id); });
-      if (!items.length) return '';
-      return '<div class="nav-group">'
-        + '<div class="nav-title">' + esc(group.group) + '</div>'
-        + items.map(function (it) {
-            return '<div class="nav-item" data-path="' + it.path + '" data-module="' + it.id + '">'
-              + '<span class="ic">' + (ICONS[it.icon] || '') + '</span>'
-              + '<span>' + esc(it.label) + '</span></div>';
-          }).join('')
-        + '</div>';
+    var allItems = [];
+    nav.forEach(function (group) {
+      group.items.forEach(function (it) {
+        if (Store.can(user.role, it.id)) allItems.push(it);
+      });
+    });
+
+    var shellKey = user.id + '|' + allItems.map(function (i) { return i.id; }).join(',');
+    if (shellKey === lastShellKey && app.querySelector('.topbar') && app.querySelector('#view')) {
+      return false;
+    }
+    lastShellKey = shellKey;
+
+    var navHTML = allItems.map(function (it) {
+      return '<div class="topnav-link" data-path="' + it.path + '" data-module="' + it.id + '">'
+        + '<span class="ic">' + (ICONS[it.icon] || '') + '</span>'
+        + '<span>' + esc(it.label) + '</span></div>';
     }).join('');
 
+    var subInfo = user.title || (user.role === 'student' ? user.className : ROLE_LABEL[user.role]);
+    var userMenuHTML = dropdownHTML({
+      id: 'user-menu-dd',
+      align: 'right',
+      triggerClass: 'user-trigger',
+      triggerHTML: '<span class="row" style="gap:9px">'
+        + '<span class="avatar">' + esc(user.name.slice(0, 1)) + '</span>'
+        + '<span class="who"><strong>' + esc(user.name) + '</strong><span>' + esc(subInfo) + '</span></span>'
+        + '</span>',
+      headerHTML: '<strong>' + esc(user.name) + '</strong><span>' + esc(ROLE_LABEL[user.role] + ' · ' + user.username) + '</span>',
+      items: [
+        { value: 'toggle-cursor', label: '自定义光标', badge: fxState.cursorEnabled ? '已开启' : '已关闭' },
+        { divider: true },
+        { value: 'logout', label: '退出登录', danger: true }
+      ]
+    });
+
     app.innerHTML = ''
-      + '<div class="layout">'
-      + '  <aside class="sidebar">'
-      + '    <div class="brand-mark">'
-      + '      <div class="brand-logo">码</div>'
-      + '      <div><div class="brand-name">码尺 CodeRubric</div><div class="brand-sub">' + ROLE_LABEL[user.role] + '</div></div>'
-      + '    </div>'
-      + '    <nav>' + navHTML + '</nav>'
-      + '    <div class="sidebar-foot">v1.0 原型 · 第五届京彩大创参赛作品</div>'
-      + '  </aside>'
-      + '  <div class="main">'
+      + '<div class="app-shell">'
+      + '  <div class="topbar-wrap">'
       + '    <header class="topbar">'
-      + '      <div class="crumb" id="crumb"></div>'
-      + '      <div class="topbar-right">'
-      + '        <div class="who"><strong>' + esc(user.name) + '</strong><span>' + esc(user.title || (user.role === 'student' ? user.className : '')) + '</span></div>'
-      + '        <div class="avatar">' + esc(user.name.slice(0, 1)) + '</div>'
-      + '        <button class="btn btn-ghost btn-sm" id="logout">退出</button>'
+      + '      <div class="topbar-glass-bg" id="topbar-glass-bg" aria-hidden="true"></div>'
+      + '      <div class="brand-mark" id="brand-home" style="cursor:pointer">'
+      + '        <div class="brand-logo">码</div>'
+      + '        <div class="brand-name">码尺</div>'
+      + '        <span class="brand-role-pill">' + ROLE_LABEL[user.role] + '</span>'
       + '      </div>'
+      + '      <nav class="topnav" id="topnav">' + navHTML + '</nav>'
+      + '      <div class="topbar-right">' + userMenuHTML + '</div>'
+      + '      <div class="scroll-progress" id="scroll-progress"></div>'
       + '    </header>'
-      + '    <main class="content" id="view"></main>'
       + '  </div>'
+      + '  <main class="content" id="view"></main>'
+      + '  <footer class="site-footer">'
+      + '    <span>北京城市学院信息学部 · 码尺 CodeRubric</span>'
+      + '    <span>智能评分 · 过程评价 · 五维能力画像</span>'
+      + '  </footer>'
       + '</div>';
 
-    app.querySelector('#logout').onclick = function () {
-      Store.logout();
-      location.hash = '';
-      render();
-    };
-    app.querySelectorAll('.nav-item').forEach(function (el) {
+    var brandHome = app.querySelector('#brand-home');
+    if (brandHome) {
+      brandHome.onclick = function () {
+        location.hash = '#' + (firstAllowedPath(user.role) || homePath(user.role));
+      };
+    }
+
+    bindDropdown(app, 'user-menu-dd', function (val, btn) {
+      if (val === 'toggle-cursor') {
+        setCustomCursorEnabled(!fxState.cursorEnabled);
+        var badge = btn.querySelector('.dropdown-badge');
+        if (badge) badge.textContent = fxState.cursorEnabled ? '已开启' : '已关闭';
+        toast(fxState.cursorEnabled ? '已开启自定义光标' : '已切换为系统光标');
+      } else if (val === 'logout') {
+        Store.logout();
+        location.hash = '';
+        render();
+      }
+    });
+
+    navSliderCtrl = initNavSlider(app.querySelector('#topnav'));
+
+    app.querySelectorAll('.topnav-link').forEach(function (el) {
       el.onclick = function () {
+        if (navSliderCtrl && navSliderCtrl.shouldSuppressClick()) return;
+        if (navSliderCtrl) navSliderCtrl.moveTo(el, false);
         location.hash = '#' + el.dataset.path;
       };
     });
+
+    return true;
   }
 
   function setActiveNav(moduleId) {
-    app.querySelectorAll('.nav-item').forEach(function (el) {
-      el.classList.toggle('active', el.dataset.module === moduleId);
+    var activeEl = null;
+    app.querySelectorAll('.topnav-link').forEach(function (el) {
+      var isAct = el.dataset.module === moduleId;
+      el.classList.toggle('active', isAct);
+      if (isAct) activeEl = el;
     });
-  }
-
-  function setCrumb(text) {
-    var el = app.querySelector('#crumb');
-    if (el) el.innerHTML = text;
+    if (activeEl && navSliderCtrl) {
+      navSliderCtrl.moveTo(activeEl, false);
+    }
   }
 
   /* ================================================================
@@ -384,8 +1265,8 @@
       + '<div class="card"><div class="card-body">'
       + '  <div class="empty"><div class="ic">锁</div>'
       + '    <h4>暂无访问权限</h4>'
-      + '    <p>当前角色无权访问「' + esc(MODULE_LABEL[moduleId] || '该模块') + '」，请联系管理员在「权限管理」中开通。</p>'
-      + '    <p style="margin-top:16px"><button class="btn btn-primary" id="go-home">返回可用页面</button></p>'
+      + '    <p>当前角色无权访问「' + esc(MODULE_LABEL[moduleId] || '该模块') + '」，请联系管理员开通。</p>'
+      + '    <p style="margin-top:20px"><button class="btn btn-primary" id="go-home">返回可用页面</button></p>'
       + '  </div></div></div>';
     var btn = app.querySelector('#go-home');
     if (btn) btn.onclick = function () {
@@ -410,17 +1291,13 @@
   /* -------------------------------------------------- 布置作业 / 考试 */
   function pageAssignForm(view, user, type) {
     var isExam = type === 'exam';
-    setCrumb('<b>' + (isExam ? '考试布置' : '作业布置') + '</b>');
-
     var list = Store.listAssignments({ type: type, teacherId: user.id });
 
     view.innerHTML = ''
-      + '<div class="page-head">'
-      + '  <div><h2>' + (isExam ? '考试布置' : '作业布置') + '</h2>'
-      + '  <p>' + (isExam ? '发布考试题目，学生开考后限时作答，交卷即自动判分' : '发布编程作业，学生提交后由系统自动编译、运行并评分') + '</p></div>'
-      + '</div>'
+      + pageHeadHTML('教师工作台 · 教学任务', isExam ? '考试布置' : '作业布置',
+          isExam ? '发布限时编程考试，交卷后自动判分与统计' : '发布实践作业，学生提交即触发自动判分')
       + '<div class="card">'
-      + '  <div class="card-head"><h3>新建' + (isExam ? '考试' : '作业') + '</h3><span class="sub">带 * 为必填项</span></div>'
+      + '  <div class="card-head"><h3>新建' + (isExam ? '考试' : '作业') + '</h3></div>'
       + '  <div class="card-body">'
       + '    <form id="assign-form">'
       + '      <div class="form-grid">'
@@ -444,27 +1321,21 @@
                 + '        <div class="field"><label>满分</label>'
                 + '          <input class="input" name="totalScore" type="number" value="100" min="10" max="100"></div>')
       + '        <div class="field full"><label>题目描述 *</label>'
-      + '          <textarea class="textarea" name="description" rows="5" placeholder="描述题目要求、输入输出格式，例如：&#10;从键盘读入三个整数，输出其中的最大值。&#10;输入示例：12 30 25&#10;输出示例：最大值是：30" required></textarea>'
-      + '          <div class="form-tip">建议写清输入格式与输出格式，学生端会原样展示。</div></div>'
+      + '          <textarea class="textarea" name="description" rows="4" placeholder="描述题目要求与输入输出示例" required></textarea></div>'
       + '        <div class="field full"><label>标准答案输出 *</label>'
-      + '          <textarea class="code" name="expectedOutput" rows="4" placeholder="这里填写程序正确运行后的完整输出，系统会逐行比对">'
-      + '          </textarea>'
-      + '          <div class="form-tip">判题时把学生的实际输出与这段内容逐行比对，完全一致即满分。</div></div>'
+      + '          <textarea class="code" name="expectedOutput" rows="4" placeholder="填写程序正确运行后的完整输出"></textarea></div>'
       + '        <div class="field full"><label>初始代码（可选）</label>'
-      + '          <textarea class="code" name="starterCode" rows="6" placeholder="学生打开题目时看到的代码框架"></textarea>'
-      + '          <div class="form-tip">切换语言时会自动填充该语言的默认框架。</div></div>'
+      + '          <textarea class="code" name="starterCode" rows="5" placeholder="学生打开题目时看到的代码框架"></textarea></div>'
       + '      </div>'
-      + '      <div class="row" style="margin-top:18px">'
-      + '        <button class="btn btn-primary" type="submit">' + (isExam ? '发布考试' : '发布作业') + '</button>'
+      + '      <div class="row" style="margin-top:20px">'
+      + '        <button class="btn btn-primary" type="submit">' + (isExam ? '发布考试 →' : '发布作业 →') + '</button>'
       + '        <button class="btn btn-ghost" type="reset">清空</button>'
-      + '        <span class="spacer"></span>'
-      + '        <span class="muted" style="font-size:12px">发布后学生端立即可见</span>'
       + '      </div>'
       + '    </form>'
       + '  </div>'
       + '</div>'
       + '<div class="card">'
-      + '  <div class="card-head"><h3>已发布的' + (isExam ? '考试' : '作业') + '</h3><span class="sub">共 ' + list.length + ' 条</span></div>'
+      + '  <div class="card-head"><h3>已发布的' + (isExam ? '考试' : '作业') + '</h3><span class="sub">共 ' + list.length + ' 项</span></div>'
       + '  <div class="card-body tight">' + assignTable(list, type) + '</div>'
       + '</div>';
 
@@ -504,8 +1375,9 @@
         duration: isExam ? Number(fd.get('duration') || 45) : 0,
         teacherId: user.id
       });
-      toast((isExam ? '考试' : '作业') + '《' + item.title + '》已发布，学生端已同步', 'ok');
+      toast((isExam ? '考试' : '作业') + '《' + item.title + '》已发布', 'ok');
       pageAssignForm(view, user, type);
+      refreshFX(view);
     };
 
     bindAssignTable(view, type);
@@ -514,22 +1386,22 @@
   function assignTable(list, type) {
     if (!list.length) {
       return '<div class="empty"><div class="ic">空</div><h4>还没有发布' + (type === 'exam' ? '考试' : '作业') + '</h4>'
-        + '<p>在上方表单中填写题目信息并发布</p></div>';
+        + '<p>在上方填写题目信息并发布</p></div>';
     }
     return '<div class="table-wrap"><table class="tb"><thead><tr>'
-      + '<th>题目</th><th>班级</th><th>语言</th><th>截止时间</th><th>提交情况</th><th>平均分</th><th style="text-align:right">操作</th>'
+      + '<th>题目</th><th>班级</th><th>语言</th><th>截止时间</th><th>提交进度</th><th>平均分</th><th style="text-align:right">操作</th>'
       + '</tr></thead><tbody>'
       + list.map(function (a) {
           var st = Store.assignmentStats(a.id);
           var pct = st.total ? Math.round(st.submitted / st.total * 100) : 0;
           return '<tr>'
             + '<td><div class="cell-strong">' + esc(a.title) + '</div>'
-            + '<div class="cell-sub">发布 ' + relTime(a.createdAt) + (a.duration ? ' · 限时 ' + a.duration + ' 分钟' : '') + '</div></td>'
+            + '<div class="cell-sub">' + relTime(a.createdAt) + (a.duration ? ' · 限时 ' + a.duration + ' 分钟' : '') + '</div></td>'
             + '<td>' + esc(a.className) + '</td>'
             + '<td><span class="tag-lang">' + langName(a.language) + '</span></td>'
             + '<td>' + fmtTime(a.deadline) + '</td>'
-            + '<td style="min-width:150px"><div class="row"><span class="mono">' + st.submitted + '/' + st.total + '</span>'
-            + '<div class="bar" style="flex:1;min-width:60px"><i style="width:' + pct + '%"></i></div></div></td>'
+            + '<td style="min-width:155px"><div class="row"><span class="mono">' + st.submitted + '/' + st.total + '</span>'
+            + '<div class="bar" style="flex:1;min-width:64px"><i style="width:' + pct + '%"></i></div></div></td>'
             + '<td class="mono">' + (st.submitted ? st.avg : '—') + '</td>'
             + '<td><div class="td-actions">'
             + '<button class="btn btn-ghost btn-sm" data-open="' + a.id + '">查看提交</button>'
@@ -549,7 +1421,7 @@
       btn.onclick = function () {
         var a = Store.getAssignment(btn.dataset.del);
         if (!a) return;
-        confirmBox('确定删除《' + a.title + '》吗？该题目下已提交的答卷也会一并删除，操作不可恢复。', '删除')
+        confirmBox('确定删除《' + a.title + '》吗？该题目下已提交的答卷也会一并删除。', '删除')
           .then(function (ok) {
             if (!ok) return;
             Store.deleteAssignment(a.id);
@@ -563,7 +1435,6 @@
   /* -------------------------------------------------- 作业查看 / 试卷查看 */
   function pageAssignList(view, user, type) {
     var isExam = type === 'exam';
-    setCrumb('<b>' + (isExam ? '试卷查看' : '作业查看') + '</b>');
     var list = Store.listAssignments({ type: type, teacherId: user.id });
 
     var totalSub = list.reduce(function (n, a) { return n + Store.listSubmissions({ assignmentId: a.id }).length; }, 0);
@@ -574,15 +1445,15 @@
     var avg = allScores.length ? Math.round(allScores.reduce(function (x, y) { return x + y; }, 0) / allScores.length) : 0;
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>' + (isExam ? '试卷查看' : '作业查看') + '</h2>'
-      + '<p>' + (isExam ? '查看考试题目与学生答卷' : '查看已布置作业的提交情况与自动评分结果') + '</p></div></div>'
+      + pageHeadHTML('教师工作台 · 批阅概览', isExam ? '试卷查看' : '作业查看',
+          isExam ? '掌握考试作答进度与自动判分分布' : '查看各班级作业提交情况与评分结果')
       + '<div class="stats">'
-      + '  <div class="stat"><div class="k">题目数量</div><div class="v">' + list.length + '<small>个</small></div></div>'
-      + '  <div class="stat"><div class="k">累计提交</div><div class="v">' + totalSub + '<small>份</small></div></div>'
-      + '  <div class="stat"><div class="k">平均得分</div><div class="v">' + (allScores.length ? avg : '—') + '<small>分</small></div></div>'
-      + '  <div class="stat accent"><div class="k">自动判分率</div><div class="v">100<small>%</small></div></div>'
+      + statCardHTML('题目数量', list.length + '<small>个</small>', 'list', false)
+      + statCardHTML('累计提交', totalSub + '<small>份</small>', 'file', false)
+      + statCardHTML('平均得分', (allScores.length ? avg : '—') + '<small>分</small>', 'star', false)
+      + statCardHTML('自动判分率', '100<small>%</small>', 'bolt', true)
       + '</div>'
-      + '<div class="card"><div class="card-head"><h3>题目列表</h3><span class="sub">点击行可查看该题全部答卷</span></div>'
+      + '<div class="card"><div class="card-head"><h3>题目列表</h3></div>'
       + '<div class="card-body tight">' + assignTable(list, type) + '</div></div>';
 
     bindAssignTable(view, type);
@@ -592,7 +1463,6 @@
     var a = Store.getAssignment(assignmentId);
     if (!a) { view.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><h4>题目不存在</h4></div></div></div>'; return; }
     var isExam = a.type === 'exam';
-    setCrumb('<b>' + (isExam ? '试卷查看' : '作业查看') + '</b> / ' + esc(a.title));
 
     var subs = Store.listSubmissions({ assignmentId: a.id });
     var students = Store.classStudents(a.className);
@@ -605,37 +1475,36 @@
       return '<tr>'
         + '<td><div class="cell-strong">' + esc(stu.name) + '</div><div class="cell-sub mono">' + esc(stu.no) + '</div></td>'
         + '<td>' + fmtTime(s.submittedAt) + '<div class="cell-sub">用时 ' + fmtDuration(s.elapsed) + '</div></td>'
-        + '<td><div class="row" style="gap:8px"><span class="mono" style="font-weight:700;color:' + (s.score >= s.max ? 'var(--ok)' : 'var(--ink)') + '">' + s.score + '</span>'
-        + '<div class="bar' + (s.score >= s.max ? ' ok' : '') + '" style="flex:1;min-width:70px"><i style="width:' + s.score + '%"></i></div></div></td>'
+        + '<td><div class="row" style="gap:10px"><span class="mono" style="font-weight:700;color:' + (s.score >= s.max ? 'var(--ok)' : 'var(--ink)') + '">' + s.score + '</span>'
+        + '<div class="bar' + (s.score >= s.max ? ' ok' : '') + '" style="flex:1;min-width:72px"><i style="width:' + s.score + '%"></i></div></div></td>'
         + '<td>' + scoreBadge(s.score, s.max) + '</td>'
         + '<td><div class="td-actions"><button class="btn btn-ghost btn-sm" data-file="' + s.id + '">查看代码</button></div></td>'
         + '</tr>';
     }).join('');
 
     view.innerHTML = ''
-      + '<div class="page-head">'
-      + '  <div><h2>' + esc(a.title) + '</h2><p>' + esc(a.className) + ' · ' + langName(a.language) + ' · 满分 ' + a.totalScore + ' 分</p></div>'
-      + '  <div class="actions"><button class="btn btn-ghost" id="back">返回列表</button></div>'
-      + '</div>'
+      + pageHeadHTML((isExam ? '试卷详情' : '作业详情') + ' · ' + a.className, a.title,
+          langName(a.language) + ' · 满分 ' + a.totalScore + ' 分 · 截止 ' + fmtTime(a.deadline),
+          '<button class="btn btn-ghost" id="back">← 返回列表</button>')
       + '<div class="stats">'
-      + '  <div class="stat"><div class="k">应交人数</div><div class="v">' + st.total + '<small>人</small></div></div>'
-      + '  <div class="stat"><div class="k">已提交</div><div class="v">' + st.submitted + '<small>份</small></div></div>'
-      + '  <div class="stat"><div class="k">平均分</div><div class="v">' + (st.submitted ? st.avg : '—') + '</div></div>'
-      + '  <div class="stat accent"><div class="k">满分人数</div><div class="v">' + st.full + '<small>人</small></div></div>'
+      + statCardHTML('应交人数', st.total + '<small>人</small>', 'users', false)
+      + statCardHTML('已提交', st.submitted + '<small>份</small>', 'file', false)
+      + statCardHTML('平均分', (st.submitted ? st.avg : '—'), 'chart', false)
+      + statCardHTML('满分人数', st.full + '<small>人</small>', 'star', true)
       + '</div>'
       + '<div class="card">'
-      + '  <div class="card-head"><h3>题目要求</h3><span class="sub">截止 ' + fmtTime(a.deadline) + '</span></div>'
+      + '  <div class="card-head"><h3>题目要求</h3></div>'
       + '  <div class="card-body"><div class="problem">' + esc(a.description) + '</div>'
-      + '    <div style="margin-top:14px"><div class="form-section-title">标准答案输出</div>'
-      + '    <pre style="margin:0;background:#0F172A;color:#E2E8F0;padding:12px 14px;border-radius:10px;font-family:var(--mono);font-size:12.5px;white-space:pre-wrap">' + esc(a.expectedOutput) + '</pre></div>'
+      + '    <div style="margin-top:18px"><div class="form-section-title">标准答案输出</div>'
+      + '    <pre style="margin:0;background:#0F172A;color:#E2E8F0;padding:15px 18px;border-radius:14px;font-family:var(--mono);font-size:13.5px;white-space:pre-wrap">' + esc(a.expectedOutput) + '</pre></div>'
       + '  </div>'
       + '</div>'
       + '<div class="card">'
-      + '  <div class="card-head"><h3>提交记录</h3><span class="sub">' + st.submitted + ' 份答卷，均由系统自动判分</span></div>'
+      + '  <div class="card-head"><h3>提交记录</h3><span class="sub">共 ' + st.submitted + ' 份答卷</span></div>'
       + '  <div class="card-body tight">'
       + (subs.length
           ? '<div class="table-wrap"><table class="tb"><thead><tr><th>学生</th><th>提交时间</th><th>得分</th><th>状态</th><th style="text-align:right">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-          : '<div class="empty"><div class="ic">空</div><h4>还没有学生提交</h4><p>学生提交后，系统会自动判分并在这里显示</p></div>')
+          : '<div class="empty"><div class="ic">空</div><h4>还没有学生提交</h4><p>学生提交后会自动展示评分结果</p></div>')
       + '  </div>'
       + '</div>'
       + (missing.length
@@ -660,25 +1529,24 @@
     var stu = Store.userById(s.studentId) || {};
     var j = s.judge || { items: [], expected: a.expectedOutput, actual: '' };
 
-    var m = openModal({
+    return openModal({
       title: '答卷详情 · ' + (stu.name || '') + ' · ' + s.score + ' / ' + s.max + ' 分',
       wide: true,
       body: ''
-        + '<div class="row" style="margin-bottom:12px;gap:8px">'
+        + '<div class="row wrap" style="margin-bottom:14px;gap:8px">'
         + '<span class="badge info">' + esc(a.title) + '</span>'
         + '<span class="tag-lang">' + langName(s.language) + '</span>'
         + '<span class="badge">' + fmtTime(s.submittedAt) + '</span>'
         + '<span class="badge">用时 ' + fmtDuration(s.elapsed) + '</span>'
         + '</div>'
-        + '<pre style="margin:0 0 16px;background:#0F172A;color:#E2E8F0;padding:14px 16px;border-radius:10px;font-family:var(--mono);font-size:12.5px;line-height:1.7;white-space:pre-wrap;max-height:300px;overflow:auto">' + esc(s.code) + '</pre>'
+        + '<pre style="margin:0 0 18px;background:#0F172A;color:#E2E8F0;padding:16px 18px;border-radius:14px;font-family:var(--mono);font-size:13.5px;line-height:1.75;white-space:pre-wrap;max-height:300px;overflow:auto">' + esc(s.code) + '</pre>'
         + renderJudgeDetail(j),
       footer: '<button class="btn btn-ghost" data-x>关闭</button>'
     });
-    return m;
   }
 
   /* ================================================================
-     判分结果渲染（教师端与学生端共用）
+     判分结果渲染
      ================================================================ */
   function renderJudgeDetail(j) {
     var items = (j.items || []).map(function (it) {
@@ -716,7 +1584,6 @@
 
   function pageStudentList(view, user, type) {
     var isExam = type === 'exam';
-    setCrumb('<b>' + (isExam ? '考试查看' : '作业查看') + '</b>');
     var list = Store.listAssignments({ type: type, className: user.className });
 
     var cards = list.map(function (a) {
@@ -729,21 +1596,23 @@
         ? '<button class="btn btn-ghost btn-sm" data-view="' + a.id + '">查看结果</button>'
         : expired
           ? '<button class="btn btn-ghost btn-sm" disabled>已截止</button>'
-          : '<button class="btn btn-primary btn-sm" data-do="' + a.id + '">' + (isExam ? '开始考试' : '开始作答') + '</button>';
+          : '<button class="btn btn-primary btn-sm" data-do="' + a.id + '">' + (isExam ? '开始考试 →' : '开始作答 →') + '</button>';
 
       return '<div class="work-card">'
         + '<div class="row"><span class="tag-lang">' + langName(a.language) + '</span>' + badge
-        + '<span class="spacer"></span><span class="muted" style="font-size:12px">' + (a.duration ? '限时 ' + a.duration + ' 分钟' : '') + '</span></div>'
+        + '<span class="spacer"></span>'
+        + (a.duration ? '<span class="meta-time">限时 ' + a.duration + ' 分钟</span>' : '') + '</div>'
         + '<h4>' + esc(a.title) + '</h4>'
         + '<div class="desc">' + esc(a.description) + '</div>'
-        + '<div class="foot"><span class="muted" style="font-size:12px">截止 ' + fmtTime(a.deadline) + '</span>'
+        + '<div class="foot"><span class="meta-time">截止 ' + fmtTime(a.deadline) + '</span>'
         + '<span class="spacer"></span>' + action + '</div>'
         + '</div>';
     }).join('');
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>' + (isExam ? '考试查看' : '作业查看') + '</h2>'
-      + '<p>' + (isExam ? '限时考试，交卷后立即判分' : '完成老师布置的编程作业，提交后立即获得分数与反馈') + '</p></div></div>'
+      + pageHeadHTML('学生空间 · ' + (user.className || '信息学部'),
+          isExam ? '考试中心' : '编程作业',
+          isExam ? '限时作答，交卷即时出分并沉淀过程记录' : '在线完成编程实验任务，提交即得详细评分与反馈')
       + (list.length
           ? '<div class="sub-grid">' + cards + '</div>'
           : '<div class="card"><div class="card-body"><div class="empty"><div class="ic">空</div><h4>暂无' + (isExam ? '考试' : '作业') + '</h4><p>老师发布后会显示在这里</p></div></div></div>');
@@ -767,29 +1636,27 @@
 
     var isExam = a.type === 'exam';
     var sub = Store.findSubmission(a.id, user.id);
-    setCrumb('<b>' + (isExam ? '考试查看' : '作业查看') + '</b> / ' + esc(a.title));
 
     var startAt = sub ? sub.submittedAt - (sub.elapsed || 0) * 1000 : Date.now();
     var remain = isExam && a.duration ? Math.max(0, Math.round((startAt + a.duration * 60000 - Date.now()) / 1000)) : 0;
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>' + esc(a.title) + '</h2>'
-      + '<p>' + esc(a.className) + ' · ' + langName(a.language) + ' · 满分 ' + a.totalScore + ' 分</p></div>'
-      + '<div class="actions">'
-      + (isExam && !sub && a.duration ? '<span class="timer" id="timer">--:--</span>' : '')
-      + '<button class="btn btn-ghost" id="back">返回</button></div></div>'
+      + pageHeadHTML((isExam ? '限时考试' : '编程实验') + ' · ' + langName(a.language), a.title,
+          a.className + ' · 满分 ' + a.totalScore + ' 分 · 截止 ' + fmtTime(a.deadline),
+          (isExam && !sub && a.duration ? '<span class="timer" id="timer">--:--</span>' : '')
+          + '<button class="btn btn-ghost" id="back">← 返回列表</button>')
       + '<div class="work-grid">'
       + '  <div>'
-      + '    <div class="card"><div class="card-head"><h3>题目要求</h3><span class="sub">截止 ' + fmtTime(a.deadline) + '</span></div>'
+      + '    <div class="card"><div class="card-head"><h3>题目要求</h3></div>'
       + '      <div class="card-body"><div class="problem">' + esc(a.description) + '</div></div></div>'
-      + '    <div class="card"><div class="card-head"><h3>编写代码</h3>'
-      + (sub ? '<span class="badge ok dot">已提交</span>' : '<span class="sub">提交后系统自动编译运行并判分</span>')
+      + '    <div class="card"><div class="card-head"><h3>代码编辑</h3>'
+      + (sub ? '<span class="badge ok dot">已提交</span>' : '')
       + '      </div><div class="card-body">'
       + editorHTML(sub ? sub.code : (a.starterCode || starterFor(a.language)), a.language, !!sub)
       + '      </div>'
       + '      <div class="card-body" style="padding-top:0"><div class="row">'
-      + '        <button class="btn btn-primary" id="submit"' + (sub ? ' disabled' : '') + '>' + (sub ? '已提交' : '提交并评分') + '</button>'
-      + '        <span class="muted" style="font-size:12px">Ctrl + Enter 快捷提交</span>'
+      + '        <button class="btn btn-primary" id="submit"' + (sub ? ' disabled' : '') + '>' + (sub ? '已提交' : '提交并评分 →') + '</button>'
+      + '        <span class="sub">Ctrl + Enter 快捷提交</span>'
       + '      </div></div>'
       + '    </div>'
       + '  </div>'
@@ -835,9 +1702,9 @@
         });
         if (timerId) { clearInterval(timerId); timerId = null; }
         view.querySelector('#result-panel').innerHTML = resultPanelHTML(rec, a);
+        refreshFX(view.querySelector('#result-panel'));
         btn.textContent = '已提交';
         toast('提交成功，得分 ' + res.score + ' 分', res.score >= res.max ? 'ok' : '');
-        setCrumb('<b>' + (isExam ? '考试查看' : '作业查看') + '</b> / ' + esc(a.title));
         var t = view.querySelector('#timer');
         if (t) t.remove();
       });
@@ -881,7 +1748,7 @@
       + '    <div class="gutter" id="gutter"></div>'
       + '    <textarea id="code" spellcheck="false"' + (readonly ? ' readonly' : '') + '>' + esc(value) + '</textarea>'
       + '  </div>'
-      + '  <div class="editor-foot"><span class="hint">Tab 缩进 4 空格' + (readonly ? ' · 已提交，不可修改' : ' · Ctrl + Enter 提交') + '</span></div>'
+      + '  <div class="editor-foot"><span class="hint">Tab 缩进 4 空格' + (readonly ? ' · 已提交' : ' · Ctrl + Enter 提交') + '</span></div>'
       + '</div>';
   }
 
@@ -910,30 +1777,29 @@
   function emptyResultHTML() {
     return '<div class="card"><div class="card-head"><h3>评分结果</h3></div>'
       + '<div class="card-body"><div class="empty"><div class="ic">分</div>'
-      + '<h4>还没有提交</h4><p>提交代码后，这里会显示得分、扣分明细与输出对比</p></div></div></div>';
+      + '<h4>等待提交</h4><p>提交代码后自动展示环形评分、扣分明细与输出对比</p></div></div></div>';
   }
 
   function resultPanelHTML(sub, a) {
     var j = sub.judge || { items: [], expected: a.expectedOutput, actual: '' };
     var pass = sub.score >= sub.max;
     return '<div class="card"><div class="card-head"><h3>评分结果</h3>'
-      + '<span class="sub mono">' + (j.durationMs ? '判题耗时 ' + j.durationMs + ' ms' : '') + '</span></div>'
+      + '<span class="sub mono">' + (j.durationMs ? '耗时 ' + j.durationMs + ' ms' : '') + '</span></div>'
       + '<div class="card-body">'
-      + '  <div class="row" style="justify-content:space-between;align-items:flex-end">'
-      + '    <div class="result-score"><span class="num ' + (pass ? 'pass' : 'fail') + '">' + sub.score + '</span>'
-      + '      <span class="max">/ ' + sub.max + '</span></div>'
-      + '    <div>' + (pass ? '<span class="badge ok dot">全部通过</span>' : '<span class="badge bad dot">存在扣分</span>') + '</div>'
+      + '  <div class="row" style="gap:20px;margin-bottom:20px">'
+      + scoreGaugeSVG(sub.score, sub.max)
+      + '    <div>'
+      + '      <div style="margin-bottom:8px">' + (pass ? '<span class="badge ok dot">全部通过</span>' : '<span class="badge bad dot">存在扣分</span>') + '</div>'
+      + '      <div style="font-size:15px;color:var(--text-2);line-height:1.6">'
+      + (pass ? '输出与标准答案完全一致，表现优秀。' : '已定位差异与扣分项，可结合明细复盘。') + '</div>'
+      + '    </div>'
       + '  </div>'
-      + '  <div class="bar ' + (pass ? 'ok' : '') + '" style="margin-top:14px"><i style="width:' + (sub.score / sub.max * 100) + '%"></i></div>'
       + renderJudgeDetail(j)
-      + '  <div class="note" style="margin-top:16px"><div><b>说明：</b>本系统按评分点逐条比对，输出与标准答案完全一致时得满分；'
-      + '存在差异时按扣分细则逐项扣分（细则可在管理端配置，当前为演示规则）。</div></div>'
       + '</div></div>';
   }
 
   /* -------------------------------------------------- 分数查询 */
   function pageScores(view, user) {
-    setCrumb('<b>分数查询</b>');
     var subs = Store.listSubmissions({ studentId: user.id });
     var filter = 'all';
 
@@ -974,12 +1840,12 @@
     var full = subs.filter(function (s) { return s.score >= s.max; }).length;
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>分数查询</h2><p>查看每次提交的得分、扣分明细与输出对比</p></div></div>'
+      + pageHeadHTML('学生空间 · 成绩汇总', '分数查询', '查看每次提交的得分、扣分明细与输出对比')
       + '<div class="stats">'
-      + '  <div class="stat"><div class="k">提交次数</div><div class="v">' + total + '<small>次</small></div></div>'
-      + '  <div class="stat"><div class="k">平均得分</div><div class="v">' + (total ? avg : '—') + '</div></div>'
-      + '  <div class="stat"><div class="k">满分次数</div><div class="v">' + full + '<small>次</small></div></div>'
-      + '  <div class="stat accent"><div class="k">自动判分</div><div class="v">100<small>%</small></div></div>'
+      + statCardHTML('提交次数', total + '<small>次</small>', 'file', false)
+      + statCardHTML('平均得分', (total ? avg : '—'), 'chart', false)
+      + statCardHTML('满分次数', full + '<small>次</small>', 'star', false)
+      + statCardHTML('自动判分', '100<small>%</small>', 'bolt', true)
       + '</div>'
       + '<div class="chips">'
       + '  <button class="chip active" data-f="all">全部</button>'
@@ -1007,25 +1873,25 @@
       title: '成绩详情 · ' + s.score + ' / ' + s.max + ' 分',
       wide: true,
       body: ''
-        + '<div class="row" style="margin-bottom:12px;gap:8px">'
+        + '<div class="row wrap" style="margin-bottom:14px;gap:8px">'
         + '<span class="badge info">' + esc(a ? a.title : '') + '</span>'
         + '<span class="tag-lang">' + langName(s.language) + '</span>'
         + '<span class="badge">' + fmtTime(s.submittedAt) + '</span>'
         + '<span class="badge">用时 ' + fmtDuration(s.elapsed) + '</span>'
         + '</div>'
-        + '<pre style="margin:0 0 16px;background:#0F172A;color:#E2E8F0;padding:14px 16px;border-radius:10px;font-family:var(--mono);font-size:12.5px;line-height:1.7;white-space:pre-wrap;max-height:260px;overflow:auto">' + esc(s.code) + '</pre>'
+        + '<pre style="margin:0 0 18px;background:#0F172A;color:#E2E8F0;padding:16px 18px;border-radius:14px;font-family:var(--mono);font-size:13.5px;line-height:1.75;white-space:pre-wrap;max-height:260px;overflow:auto">' + esc(s.code) + '</pre>'
         + renderJudgeDetail(j),
       footer: '<button class="btn btn-ghost" data-x>关闭</button>'
     });
   }
 
   /* ================================================================
-     学习过程：学生轨迹 / 教师学情
+     学习过程：学生轨迹（含 SVG 雷达图） / 教师学情（含 SVG 雷达图）
      ================================================================ */
   var EVENT_META = {
-    submit: { label: '提交作品', color: 'var(--blue)' },
+    submit: { label: '提交作品', color: 'var(--primary)' },
     rework: { label: '重新修改', color: 'var(--warn)' },
-    chat: { label: '向智能助教提问', color: '#7C3AED' },
+    chat: { label: '向智能助教提问', color: '#8B5CF6' },
     view: { label: '查看反馈', color: 'var(--muted)' }
   };
 
@@ -1071,7 +1937,7 @@
     if (limit) items = items.slice(0, limit);
 
     if (!items.length) {
-      return '<div class="empty"><div class="ic">路</div><h4>还没有学习记录</h4><p>提交作业、向助教提问后，这里会形成你的学习轨迹</p></div>';
+      return '<div class="empty"><div class="ic">路</div><h4>还没有学习记录</h4><p>提交作业或向助教提问后，这里会形成学习轨迹</p></div>';
     }
 
     return '<div class="timeline">' + items.map(function (it) {
@@ -1086,7 +1952,6 @@
   }
 
   function pageTrack(view, user) {
-    setCrumb('<b>学习轨迹</b>');
     var subs = Store.listSubmissions({ studentId: user.id });
     var chats = Store.listChats({ studentId: user.id }).filter(function (c) { return c.role === 'student'; });
     var abs = Store.abilities(user.id);
@@ -1094,25 +1959,23 @@
     var level = Store.abilityLevel(Math.round(abs.reduce(function (n, a) { return n + a.value; }, 0) / abs.length));
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>学习轨迹</h2>'
-      + '<p>平台记录你的提交、迭代与提问，并据此形成能力画像</p></div></div>'
+      + pageHeadHTML('过程成长档案 · ' + (user.className || '信息学部'), '学习轨迹', '记录提交、迭代与提问，实时生成五维能力画像')
       + '<div class="stats">'
-      + '  <div class="stat"><div class="k">提交次数</div><div class="v">' + subs.length + '<small>次</small></div></div>'
-      + '  <div class="stat"><div class="k">提问次数</div><div class="v">' + chats.length + '<small>次</small></div></div>'
-      + '  <div class="stat"><div class="k">平均得分</div><div class="v">' + (subs.length ? avg : '—') + '</div></div>'
-      + '  <div class="stat accent"><div class="k">综合能力档位</div><div class="v">' + (subs.length || chats.length ? level : '—') + '</div></div>'
+      + statCardHTML('提交次数', subs.length + '<small>次</small>', 'file', false)
+      + statCardHTML('提问次数', chats.length + '<small>次</small>', 'route', false)
+      + statCardHTML('平均得分', (subs.length ? avg : '—'), 'star', false)
+      + statCardHTML('综合能力档位', (subs.length || chats.length ? level : '—'), 'bolt', true)
       + '</div>'
       + '<div class="work-grid">'
-      + '  <div class="card"><div class="card-head"><h3>学习时间线</h3><span class="sub">按时间倒序</span></div>'
+      + '  <div class="card"><div class="card-head"><h3>学习时间线</h3></div>'
       + '    <div class="card-body">' + timelineHTML(user.id, 20) + '</div></div>'
-      + '  <div class="card"><div class="card-head"><h3>五维能力画像</h3>'
-      + '    <span class="sub">依据过程数据估算，供教师复核</span></div>'
-      + '    <div class="card-body">' + abilitiesHTML(abs)
-      + '      <div class="note" style="margin-top:16px"><div><b>说明：</b>能力档位由提交、迭代、提问等过程证据估算，'
-      + '      教师可逐条下钻查看证据并调整；作品分数只是其中一项。</div></div>'
+      + '  <div class="card"><div class="card-head"><h3>五维能力画像</h3></div>'
+      + '    <div class="card-body">'
+      + radarSVG(abs, false)
+      + '      <div style="margin-top:20px">' + abilitiesHTML(abs) + '</div>'
       + '    </div></div>'
       + '</div>'
-      + '<div class="card"><div class="card-head"><h3>最近提问</h3><span class="sub">与智能助教的对话会计入过程评价</span></div>'
+      + '<div class="card"><div class="card-head"><h3>最近提问</h3></div>'
       + '  <div class="card-body">' + (chats.length
             ? Store.listChats({ studentId: user.id }).slice(-6).map(function (c) {
                 return '<div class="qa ' + (c.role === 'assistant' ? 'assistant' : '') + '">'
@@ -1123,10 +1986,8 @@
   }
 
   function pageInsight(view, user) {
-    setCrumb('<b>学情分析</b>');
     var classes = Store.classes();
     var current = classes[0];
-    var assignments = Store.listAssignments({ teacherId: user.id });
 
     function renderBody() {
       var students = Store.classStudents(current);
@@ -1146,7 +2007,6 @@
           + '</tr>';
       }).join('');
 
-      // 班级能力均值
       var dims = ['问题定义', '方案设计', '实现与调试', '实验与验证', '表达与反思'];
       var sums = [0, 0, 0, 0, 0], cnt = 0;
       students.forEach(function (s) {
@@ -1159,41 +2019,67 @@
         return { label: d, value: cnt ? Math.round(sums[i] / cnt) : 0 };
       });
 
-      view.querySelector('#insight-body').innerHTML = ''
-        + '<div class="card" style="margin-bottom:18px"><div class="card-head"><h3>班级能力均值</h3>'
+      var bodyEl = view.querySelector('#insight-body');
+      bodyEl.innerHTML = ''
+        + '<div class="card"><div class="card-head"><h3>班级五维能力画像</h3>'
         + '<span class="sub">' + esc(current) + ' · ' + cnt + ' 名学生有过程数据</span></div>'
-        + '<div class="card-body">' + abilitiesHTML(avgDims) + '</div></div>'
-        + '<div class="card"><div class="card-head"><h3>学生过程数据</h3>'
-        + '<span class="sub">提交、提问与能力档位，点击可查看完整轨迹</span></div>'
+        + '<div class="card-body"><div class="insight-visual-grid">'
+        + radarSVG(avgDims, false)
+        + abilitiesHTML(avgDims)
+        + '</div></div></div>'
+        + '<div class="card"><div class="card-head"><h3>学生过程数据</h3></div>'
         + '<div class="card-body tight">' + (students.length
             ? '<div class="table-wrap"><table class="tb"><thead><tr><th>学生</th><th>提交</th><th>提问</th><th>平均分</th><th>能力档位</th><th style="text-align:right">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
             : '<div class="empty"><h4>该班级暂无学生</h4></div>') + '</div></div>';
 
-      view.querySelectorAll('[data-stu]').forEach(function (btn) {
+      bodyEl.querySelectorAll('[data-stu]').forEach(function (btn) {
         btn.onclick = function () {
           var s = Store.userById(btn.dataset.stu);
           var abs = Store.abilities(s.id);
           openModal({
             title: '学习轨迹 · ' + s.name,
             wide: true,
-            body: '<div class="form-section-title">五维能力</div>' + abilitiesHTML(abs)
-              + '<div class="form-section-title" style="margin-top:18px">过程时间线</div>'
+            body: '<div class="insight-visual-grid" style="margin-bottom:22px">'
+              + radarSVG(abs, true)
+              + abilitiesHTML(abs)
+              + '</div>'
+              + '<div class="form-section-title">过程时间线</div>'
               + timelineHTML(s.id, 12),
             footer: '<button class="btn btn-ghost" data-x>关闭</button>'
           });
         };
       });
+
+      refreshFX(bodyEl);
     }
 
+    var classDD = dropdownHTML({
+      id: 'insight-class-dd',
+      align: 'right',
+      triggerHTML: esc(current || '选择班级'),
+      items: classes.map(function (c) {
+        return { value: c, label: c, selected: c === current };
+      })
+    });
+
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>学情分析</h2>'
-      + '<p>从过程数据看班级与个人：谁在真做、卡在哪、能力长在哪</p></div>'
-      + '<div class="actions"><select class="select" id="class-sel" style="min-width:160px">'
-      + classes.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('')
-      + '</select></div></div>'
+      + pageHeadHTML('教师工作台 · 过程洞察', '学情分析', '以过程数据可视化呈现班级与个人五维能力成长', classDD)
       + '<div id="insight-body"></div>';
 
-    view.querySelector('#class-sel').onchange = function () { current = this.value; renderBody(); };
+    bindDropdown(view, 'insight-class-dd', function (val, btn, dd) {
+      current = val;
+      var lbl = dd.querySelector('[data-dd-label]');
+      if (lbl) lbl.textContent = val;
+      dd.querySelectorAll('.dropdown-item').forEach(function (it) {
+        var sel = it.dataset.ddVal === val;
+        it.classList.toggle('is-selected', sel);
+        var ck = it.querySelector('.check');
+        if (sel && !ck) it.insertAdjacentHTML('beforeend', '<span class="check">&#10003;</span>');
+        else if (!sel && ck) ck.remove();
+      });
+      renderBody();
+    });
+
     renderBody();
   }
 
@@ -1201,72 +2087,195 @@
      AI 助教（学生端浮窗）
      ================================================================ */
   var CHAT_REPLIES = [
-    '先把题目要求拆成「输入 / 处理 / 输出」三步，再检查每一步是否都覆盖了边界情况。',
-    '可以先写一个最小可运行版本，跑通后再补边界处理；每次改动后重新提交，系统会记录你的迭代过程。',
-    '报错信息通常在最后一行，先定位到具体行号，再判断是语法问题还是逻辑问题。',
-    '如果你不确定某个写法是否等价，可以先用一组小数据手算一遍，再和程序输出对照。',
-    '这个问题属于「方案设计」维度：试着写下两种可行思路，比较它们的复杂度与可读性。'
+    '先把题目要求拆成「输入 / 处理 / 输出」三步，再检查每一步是否覆盖边界情况。',
+    '可以先写一个最小可运行版本，跑通后再补边界处理；每次迭代都会记入学习过程。',
+    '报错信息通常在最后一行，先定位具体行号，再判断是语法问题还是逻辑问题。',
+    '如果不确定某个写法是否等价，可以先用小数据手算一遍，再和程序输出对照。',
+    '这个问题属于「方案设计」维度：试着比较两种思路的复杂度与可读性。'
   ];
 
+  function buildChatReply(text, assignment) {
+    var lang = langName(assignment && assignment.language);
+    if (text.indexOf('思路') !== -1 || text.indexOf('怎么写') !== -1) {
+      return '建议按三步推进：1）对照题目确认 ' + lang + ' 的输入与精确输出格式；2）先写出最小可运行主干逻辑；3）再用样例核对结果与标点换行。';
+    }
+    if (text.indexOf('报错') !== -1 || text.indexOf('不一致') !== -1 || text.indexOf('输出') !== -1 || text.indexOf('格式') !== -1) {
+      return '排查 ' + lang + ' 输出差异时重点看三处：1）大小写与中英文标点空格；2）末尾是否多了空行或缺少换行；3）变量初值与循环边界是否多算/漏算一次。';
+    }
+    if (text.indexOf('边界') !== -1 || text.indexOf('特殊') !== -1) {
+      return '检查边界条件可以优先构造三类小样例：极小值/空输入、重复或全相等数据、以及临界最大值，手算预期输出再和程序结果逐行比对。';
+    }
+    return CHAT_REPLIES[Math.floor(Math.random() * CHAT_REPLIES.length)];
+  }
+
   function mountChat(view, user, assignment) {
+    var sparkleSVG = '<svg class="chat-trigger-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<path d="M12 3l1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7L12 3z"/>'
+      + '<path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"/>'
+      + '</svg>';
+
+    var editorRight = view.querySelector('.editor-bar .right');
+    var trigger = document.createElement('button');
+    trigger.className = 'chat-trigger magnetic';
+    trigger.id = 'chat-fab';
+    trigger.type = 'button';
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', 'chat-panel');
+    trigger.innerHTML = sparkleSVG + '<span>AI 助教</span><span class="chat-trigger-count" id="chat-count" hidden></span>';
+
+    if (editorRight) {
+      editorRight.appendChild(trigger);
+    }
+
     var wrap = document.createElement('div');
     wrap.className = 'chat-wrap';
     wrap.innerHTML = ''
-      + '<button class="chat-fab" id="chat-fab">AI 助教</button>'
       + '<div class="chat-panel" id="chat-panel" hidden>'
-      + '  <div class="chat-head"><b>智能助教</b><span>提问会记入学习过程</span>'
-      + '    <div class="x" id="chat-close">&times;</div></div>'
+      + '  <div class="chat-head">'
+      + '    <div class="chat-head-ic">' + sparkleSVG + '</div>'
+      + '    <div class="chat-head-meta"><b>智能助教</b><span>提问自动计入学习过程</span></div>'
+      + '    <div class="x" id="chat-close" title="关闭">&times;</div>'
+      + '  </div>'
       + '  <div class="chat-body" id="chat-body"></div>'
-      + '  <div class="chat-input"><input class="input" id="chat-text" placeholder="描述你卡住的地方…">'
-      + '  <button class="btn btn-primary btn-sm" id="chat-send">发送</button></div>'
+      + '  <div class="chat-chips" id="chat-chips">'
+      + '    <button class="chat-chip" type="button" data-q="这道题该怎么理清解题思路？">理清解题思路</button>'
+      + '    <button class="chat-chip" type="button" data-q="我的代码输出和预期不一致，怎么排查报错原因？">排查报错原因</button>'
+      + '    <button class="chat-chip" type="button" data-q="这道题需要重点检查哪些边界条件？">检查边界条件</button>'
+      + '  </div>'
+      + '  <div class="chat-input">'
+      + '    <input class="input" id="chat-text" placeholder="描述你遇到的问题…">'
+      + '    <button class="btn btn-primary btn-sm" id="chat-send" type="button">发送</button>'
+      + '  </div>'
       + '</div>';
     view.appendChild(wrap);
 
+    var panel = wrap.querySelector('#chat-panel');
     var body = wrap.querySelector('#chat-body');
     var input = wrap.querySelector('#chat-text');
+    var countBadge = trigger.querySelector('#chat-count');
+    var panelGlassAttached = false;
+    var isOpen = false;
 
-    function render() {
+    function syncCount(msgs) {
+      if (!countBadge) return;
+      var qCnt = msgs.filter(function (m) { return m.role === 'student'; }).length;
+      countBadge.textContent = String(qCnt);
+      countBadge.hidden = qCnt <= 0;
+    }
+
+    function renderChat() {
       var msgs = Store.listChats({ studentId: user.id, assignmentId: assignment.id });
+      syncCount(msgs);
       body.innerHTML = msgs.length
         ? msgs.map(function (m) {
             return '<div class="msg ' + (m.role === 'assistant' ? 'ai' : 'me') + '">' + esc(m.text) + '</div>';
           }).join('')
-        : '<div class="chat-empty">遇到问题可以直接问，我会引导你定位，而不是直接给答案。</div>';
+        : '<div class="chat-empty">卡壳了可以直接点下方快捷问题，或输入报错与思路疑问，我会引导你一步步定位问题。</div>';
       body.scrollTop = body.scrollHeight;
+    }
+
+    function positionPanel() {
+      if (!isOpen) return;
+      var pw = Math.min(382, window.innerWidth - 32);
+      if (window.innerWidth >= 1060) {
+        // 宽屏停靠在代码编辑器右侧（不遮挡代码与顶栏「AI 助教」按钮，也不与右下角回到顶部重叠）
+        panel.style.top = 'auto';
+        panel.style.bottom = '86px';
+        panel.style.right = '28px';
+        panel.style.height = Math.min(480, Math.max(340, window.innerHeight - 190)) + 'px';
+        return;
+      }
+      var rect = trigger.getBoundingClientRect();
+      var availBelow = window.innerHeight - rect.bottom - 26;
+      var ph = Math.min(460, Math.max(300, availBelow));
+      var right = Math.max(16, Math.min(window.innerWidth - pw - 16, window.innerWidth - rect.right));
+      var top = rect.bottom + 10;
+      if (top + ph > window.innerHeight - 16) {
+        top = Math.max(92, window.innerHeight - ph - 16);
+      }
+      panel.style.bottom = 'auto';
+      panel.style.top = Math.round(top) + 'px';
+      panel.style.right = Math.round(right) + 'px';
+      panel.style.height = Math.round(ph) + 'px';
+    }
+
+    function sendText(raw) {
+      var text = (raw || '').trim();
+      if (!text) return;
+      Store.addChat({ text: text, role: 'student', assignmentId: assignment.id });
+      Store.addEvent({ type: 'chat', assignmentId: assignment.id, payload: { q: text } });
+      renderChat();
+      setTimeout(function () {
+        var reply = buildChatReply(text, assignment);
+        Store.addChat({ text: reply, role: 'assistant', assignmentId: assignment.id });
+        renderChat();
+      }, 480);
     }
 
     function send() {
       var text = input.value.trim();
       if (!text) return;
-      Store.addChat({ text: text, role: 'student', assignmentId: assignment.id });
-      Store.addEvent({ type: 'chat', assignmentId: assignment.id, payload: { q: text } });
       input.value = '';
-      render();
-      setTimeout(function () {
-        var reply = CHAT_REPLIES[Math.floor(Math.random() * CHAT_REPLIES.length)];
-        Store.addChat({ text: reply, role: 'assistant', assignmentId: assignment.id });
-        render();
-      }, 600);
+      sendText(text);
     }
-
-    var panel = wrap.querySelector('#chat-panel');
 
     function setOpen(open) {
-      panel.hidden = !open;
-      // 兼容样式表里 display:flex 覆盖 hidden 的情况
-      panel.style.display = open ? 'flex' : 'none';
-      if (open) render();
+      isOpen = !!open;
+      panel.hidden = !isOpen;
+      panel.style.display = isOpen ? 'flex' : 'none';
+      trigger.classList.toggle('is-open', isOpen);
+      trigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      if (isOpen) {
+        renderChat();
+        positionPanel();
+        if (window.LiquidGlass && !panelGlassAttached) {
+          panelGlassAttached = true;
+          LiquidGlass.attach(panel, {
+            radius: 22,
+            refraction: 0.56,
+            magnification: 1.03,
+            thickness: 20,
+            curvature: 1.8,
+            blur: 10,
+            opacity: 0.84,
+            specular: 0.78,
+            dispersion: 0.20,
+            interactive: false
+          });
+        }
+        setTimeout(function () { if (isOpen && input) input.focus(); }, 60);
+      }
     }
 
-    wrap.querySelector('#chat-fab').onclick = function () {
-      setOpen(panel.hidden || panel.style.display === 'none');
-    };
+    function onViewportChange() { positionPanel(); }
+    function onKeyDown(e) { if (e.key === 'Escape' && isOpen) setOpen(false); }
+
+    window.addEventListener('scroll', onViewportChange, { passive: true });
+    window.addEventListener('resize', onViewportChange, { passive: true });
+    document.addEventListener('keydown', onKeyDown);
+
+    window.addEventListener('hashchange', function cleanupChat() {
+      window.removeEventListener('scroll', onViewportChange);
+      window.removeEventListener('resize', onViewportChange);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('hashchange', cleanupChat);
+      if (window.LiquidGlass && panelGlassAttached) LiquidGlass.destroy(panel);
+    });
+
+    trigger.onclick = function () { setOpen(!isOpen); };
     wrap.querySelector('#chat-close').onclick = function (e) {
       e.stopPropagation();
       setOpen(false);
     };
+    wrap.querySelector('#chat-chips').addEventListener('click', function (e) {
+      var chip = e.target.closest('.chat-chip');
+      if (!chip) return;
+      sendText(chip.dataset.q);
+    });
     wrap.querySelector('#chat-send').onclick = send;
     input.addEventListener('keydown', function (e) { if (e.key === 'Enter') send(); });
+
+    syncCount(Store.listChats({ studentId: user.id, assignmentId: assignment.id }));
   }
 
   /* ================================================================
@@ -1280,9 +2289,9 @@
   }
 
   function pageUsers(view, user) {
-    setCrumb('<b>用户管理</b>');
     var keyword = '';
     var roleFilter = '';
+    var roleLabels = { '': '全部角色', student: '学生', teacher: '教师', admin: '管理员' };
 
     function renderTable() {
       var list = Store.listUsers({ keyword: keyword, role: roleFilter });
@@ -1305,8 +2314,8 @@
       }).join('');
 
       view.querySelector('#user-table').innerHTML = list.length
-        ? '<div class="table-wrap"><table class="tb"><thead><tr><th>姓名 / 账号</th><th>学号 / 工号</th><th>角色</th><th>班级 / 职称</th><th>状态</th><th style="text-align:right">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-        : '<div class="empty"><div class="ic">空</div><h4>没有匹配的账号</h4><p>换个关键词或角色筛选试试</p></div>';
+        ? '<div class="table-wrap"><table class="tb"><thead><tr><th>姓名 / 账号</th><th>学号 / 工号</th><th>角色</th><th>班级 / 单位</th><th>状态</th><th style="text-align:right">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        : '<div class="empty"><div class="ic">空</div><h4>没有匹配的账号</h4><p>请调整关键词或角色筛选</p></div>';
 
       bindRows();
     }
@@ -1396,43 +2405,58 @@
       };
     }
 
+    var roleDD = dropdownHTML({
+      id: 'role-filter-dd',
+      triggerHTML: '全部角色',
+      items: [
+        { value: '', label: '全部角色', selected: true },
+        { value: 'student', label: '学生' },
+        { value: 'teacher', label: '教师' },
+        { value: 'admin', label: '管理员' }
+      ]
+    });
+
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>用户管理</h2><p>管理教师与学生的账号、角色与启用状态</p></div>'
-      + '<div class="actions"><button class="btn btn-primary" id="add-user">新增账号</button></div></div>'
+      + pageHeadHTML('系统治理 · 成员目录', '用户管理', '统一管理教师与学生账号、角色及启用状态',
+          '<button class="btn btn-primary" id="add-user">+ 新增账号</button>')
       + '<div class="card"><div class="card-head">'
-      + '  <input class="input" id="kw" placeholder="搜索姓名 / 账号 / 学号" style="max-width:260px">'
-      + '  <select class="select" id="role-filter" style="max-width:140px">'
-      + '    <option value="">全部角色</option><option value="student">学生</option>'
-      + '    <option value="teacher">教师</option><option value="admin">管理员</option></select>'
+      + '  <input class="input" id="kw" placeholder="搜索姓名 / 账号 / 学号" style="max-width:280px">'
+      + roleDD
       + '  <span class="spacer"></span><span class="sub" id="count"></span>'
       + '</div><div class="card-body tight" id="user-table"></div></div>';
 
     view.querySelector('#add-user').onclick = function () { editUser(null); };
     view.querySelector('#kw').oninput = function () { keyword = this.value; renderTable(); };
-    view.querySelector('#role-filter').onchange = function () { roleFilter = this.value; renderTable(); };
+    bindDropdown(view, 'role-filter-dd', function (val, btn, dd) {
+      roleFilter = val;
+      var lbl = dd.querySelector('[data-dd-label]');
+      if (lbl) lbl.textContent = roleLabels[val] || '全部角色';
+      dd.querySelectorAll('.dropdown-item').forEach(function (it) {
+        var sel = it.dataset.ddVal === val;
+        it.classList.toggle('is-selected', sel);
+        var ck = it.querySelector('.check');
+        if (sel && !ck) it.insertAdjacentHTML('beforeend', '<span class="check">&#10003;</span>');
+        else if (!sel && ck) ck.remove();
+      });
+      renderTable();
+    });
+
     renderTable();
     var c = Store.counts();
     view.querySelector('#count').textContent = '共 ' + c.users + ' 个账号（教师 ' + c.teachers + ' · 学生 ' + c.students + '）';
   }
 
   function pagePerms() {
-    setCrumb('<b>权限管理</b>');
     var view = app.querySelector('#view');
-
-    var groups = [
-      { role: 'teacher', label: '教师端', items: ['t.homework.new', 't.exam.new', 't.homework.view', 't.exam.view', 't.insight'] },
-      { role: 'student', label: '学生端', items: ['s.homework', 's.exam', 's.scores', 's.track'] },
-      { role: 'admin', label: '管理员端', items: ['a.users', 'a.perms', 'a.settings'] }
-    ];
     var roles = ['teacher', 'student', 'admin'];
 
     var rows = [];
     ['t.homework.new', 't.exam.new', 't.homework.view', 't.exam.view', 't.insight'].forEach(function (id) {
       rows.push(permRow(id, roles));
     });
-    rows.push('<tr><td colspan="4" style="background:#F8FAFE;font-size:12px;color:var(--muted)">学生端</td></tr>');
+    rows.push('<tr><td colspan="4" style="background:rgba(255,255,255,.32);font-size:13.5px;font-weight:700;color:var(--text-2)">学生端</td></tr>');
     ['s.homework', 's.exam', 's.scores', 's.track'].forEach(function (id) { rows.push(permRow(id, roles)); });
-    rows.push('<tr><td colspan="4" style="background:#F8FAFE;font-size:12px;color:var(--muted)">管理员端</td></tr>');
+    rows.push('<tr><td colspan="4" style="background:rgba(255,255,255,.32);font-size:13.5px;font-weight:700;color:var(--text-2)">管理员端</td></tr>');
     ['a.users', 'a.perms', 'a.settings'].forEach(function (id) { rows.push(permRow(id, roles)); });
 
     function permRow(id, roles) {
@@ -1440,19 +2464,19 @@
         + roles.map(function (r) {
             var checked = Store.can(r, id) ? ' checked' : '';
             var disabled = (r === 'admin' && id === 'a.perms') ? ' disabled' : '';
-            return '<td style="text-align:center"><input type="checkbox" data-role="' + r + '" data-mod="' + id + '"' + checked + disabled + '></td>';
+            return '<td style="text-align:center"><input type="checkbox" style="width:17px;height:17px;accent-color:var(--primary)" data-role="' + r + '" data-mod="' + id + '"' + checked + disabled + '></td>';
           }).join('')
         + '</tr>';
     }
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>权限管理</h2><p>控制各角色可以访问的功能模块，取消勾选后该角色将无法进入对应页面</p></div></div>'
-      + '<div class="note warn" style="margin-bottom:16px"><div><b>提示：</b>「权限管理」自身不允许取消，避免管理员把自己锁在系统外。</div></div>'
-      + '<div class="card"><div class="card-head"><h3>模块权限矩阵</h3><span class="sub">修改后立即生效</span></div>'
+      + pageHeadHTML('系统治理 · 访问控制', '权限管理', '按角色精细配置各功能模块的访问权限')
+      + '<div class="note warn" style="margin-bottom:20px"><div><b>提示：</b>「权限管理」自身不允许取消，避免管理员失去访问权限。</div></div>'
+      + '<div class="card"><div class="card-head"><h3>模块权限矩阵</h3><span class="sub">保存后立即生效</span></div>'
       + '<div class="card-body tight"><div class="table-wrap"><table class="tb"><thead><tr>'
       + '<th>功能模块</th><th style="text-align:center">教师</th><th style="text-align:center">学生</th><th style="text-align:center">管理员</th>'
       + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div></div></div>'
-      + '<div class="row" style="margin-top:16px"><button class="btn btn-primary" id="save-perms">保存权限</button>'
+      + '<div class="row" style="margin-top:20px"><button class="btn btn-primary" id="save-perms">保存权限</button>'
       + '<button class="btn btn-ghost" id="reset-perms">恢复默认</button></div>';
 
     view.querySelector('#save-perms').onclick = function () {
@@ -1474,27 +2498,25 @@
   }
 
   function pageSettings() {
-    setCrumb('<b>系统设置</b>');
     var view = app.querySelector('#view');
     var st = Store.settings();
     var c = Store.counts();
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>系统设置</h2><p>配置判题服务与演示数据</p></div></div>'
+      + pageHeadHTML('系统治理 · 平台参数', '系统设置', '配置远程判题服务接口与演示数据维护')
       + '<div class="stats">'
-      + '  <div class="stat"><div class="k">账号总数</div><div class="v">' + c.users + '</div></div>'
-      + '  <div class="stat"><div class="k">题目总数</div><div class="v">' + c.assignments + '</div></div>'
-      + '  <div class="stat"><div class="k">提交记录</div><div class="v">' + c.submissions + '</div></div>'
-      + '  <div class="stat accent"><div class="k">存储方式</div><div class="v" style="font-size:18px">' + (Store.persistent ? '浏览器本地' : '内存（临时）') + '</div></div>'
+      + statCardHTML('账号总数', c.users, 'users', false)
+      + statCardHTML('题目总数', c.assignments, 'list', false)
+      + statCardHTML('提交记录', c.submissions, 'file', false)
+      + statCardHTML('存储方式', '<span style="font-size:22px">' + (Store.persistent ? '浏览器本地' : '内存') + '</span>', 'gear', true)
       + '</div>'
-      + '<div class="card"><div class="card-head"><h3>判题服务</h3><span class="sub">接入真实编译运行环境</span></div>'
+      + '<div class="card"><div class="card-head"><h3>判题服务</h3></div>'
       + '  <div class="card-body">'
       + '    <div class="field"><label>判题接口地址</label>'
-      + '      <input class="input" id="judge-api" placeholder="例如 http://localhost:8000/api/judge" value="' + esc(st.judgeApi || '') + '">'
-      + '      <div class="form-tip">留空则使用内置的本地演示判题（静态检查 + 输出比对）。接口约定见 README.md。</div></div>'
-      + '    <div class="switch-row" style="margin-bottom:16px">'
+      + '      <input class="input" id="judge-api" placeholder="例如 http://localhost:8000/api/judge（留空使用内置判题）" value="' + esc(st.judgeApi || '') + '"></div>'
+      + '    <div class="switch-row" style="margin-bottom:20px">'
       + '      <input type="checkbox" id="demo-mode"' + (st.demoMode ? ' checked' : '') + '>'
-      + '      <label for="demo-mode" style="margin:0">演示模式（不调用真实判题服务）</label></div>'
+      + '      <label for="demo-mode" style="margin:0">演示模式（不调用远程判题接口）</label></div>'
       + '    <button class="btn btn-primary" id="save-settings">保存设置</button>'
       + '  </div></div>'
       + '<div class="card"><div class="card-head"><h3>数据维护</h3></div><div class="card-body">'
@@ -1502,8 +2524,6 @@
       + '    <button class="btn btn-ghost" id="export-data">导出全部数据（JSON）</button>'
       + '    <button class="btn btn-danger" id="reset-data">重置演示数据</button>'
       + '  </div>'
-      + '  <div class="note" style="margin-top:16px"><div><b>说明：</b>本系统为前端原型，数据保存在浏览器 localStorage 中；'
-      + '  清除浏览器数据或点击「重置演示数据」会恢复到初始状态。</div></div>'
       + '</div></div>';
 
     view.querySelector('#save-settings').onclick = function () {
@@ -1535,7 +2555,3 @@
   /* ================================================================ */
   boot();
 })();
-
-
-
-
