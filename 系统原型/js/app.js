@@ -571,6 +571,58 @@
     return Math.floor(diff / 86400000) + ' 天前';
   }
 
+  function fmtClock(ts) {
+    var d = new Date(ts || Date.now());
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  /* 草稿与上次语言偏好（C2：localStorage 安全读写，带内存兜底） */
+  var memPref = {};
+  function prefRead(key) {
+    try {
+      var raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return memPref[key] || null;
+    }
+  }
+  function prefWrite(key, val) {
+    memPref[key] = val;
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+  }
+  function prefRemove(key) {
+    delete memPref[key];
+    try { localStorage.removeItem(key); } catch (e) {}
+  }
+
+  function draftKey(userId, assignmentId) {
+    return 'cr_draft_' + userId + '_' + assignmentId;
+  }
+  function loadDraft(userId, assignmentId) {
+    return prefRead(draftKey(userId, assignmentId));
+  }
+  function saveDraft(userId, assignmentId, data) {
+    var payload = {
+      code: data.code || '',
+      language: data.language || 'c',
+      savedAt: Date.now()
+    };
+    prefWrite(draftKey(userId, assignmentId), payload);
+    return payload;
+  }
+  function clearDraft(userId, assignmentId) {
+    prefRemove(draftKey(userId, assignmentId));
+  }
+  function getLastLang(userId) {
+    var v = prefRead('cr_last_lang_' + userId);
+    return (v === 'c' || v === 'cpp' || v === 'java' || v === 'python') ? v : '';
+  }
+  function setLastLang(userId, lang) {
+    if (lang === 'c' || lang === 'cpp' || lang === 'java' || lang === 'python') {
+      prefWrite('cr_last_lang_' + userId, lang);
+    }
+  }
+
   function fmtDuration(sec) {
     if (!sec) return '—';
     var m = Math.floor(sec / 60), s = sec % 60;
@@ -1370,10 +1422,13 @@
     var form = view.querySelector('#assign-form');
     var langSel = form.language;
     var starter = form.starterCode;
+    var savedTeacherLang = getLastLang(user.id);
+    if (savedTeacherLang) langSel.value = savedTeacherLang;
     starter.value = starterFor(langSel.value);
     var lastAuto = starter.value;
 
     langSel.onchange = function () {
+      setLastLang(user.id, langSel.value);
       if (!starter.value.trim() || starter.value === lastAuto) {
         starter.value = starterFor(langSel.value);
         lastAuto = starter.value;
@@ -1388,6 +1443,7 @@
       var expected = (fd.get('expectedOutput') || '').replace(/\r\n/g, '\n').replace(/\s+$/, '');
       if (!title || !desc) { toast('请填写题目名称与题目描述', 'err'); return; }
       if (!expected) { toast('请填写标准答案输出，系统需要它来判分', 'err'); return; }
+      setLastLang(user.id, fd.get('language'));
 
       var deadlineStr = fd.get('deadline');
       var item = Store.addAssignment({
@@ -1979,6 +2035,19 @@
 
     var isExam = a.type === 'exam';
     var sub = Store.findSubmission(a.id, user.id);
+    var savedDraft = !sub ? loadDraft(user.id, a.id) : null;
+    var defaultCode = a.starterCode || starterFor(a.language);
+    var currentLang = sub
+      ? (sub.language || a.language)
+      : (savedDraft && savedDraft.language)
+        ? savedDraft.language
+        : (a.language || getLastLang(user.id) || 'c');
+    var initialCode = sub
+      ? sub.code
+      : (savedDraft && typeof savedDraft.code === 'string')
+        ? savedDraft.code
+        : defaultCode;
+    var lastAutoStarter = (currentLang === a.language) ? defaultCode : starterFor(currentLang);
 
     var startAt = sub ? sub.submittedAt - (sub.elapsed || 0) * 1000 : Date.now();
     var remain = isExam && a.duration ? Math.max(0, Math.round((startAt + a.duration * 60000 - Date.now()) / 1000)) : 0;
@@ -1987,19 +2056,20 @@
       + pageHeadHTML((isExam ? '限时考试' : '编程实验') + ' · ' + langName(a.language), a.title,
           a.className + ' · 满分 ' + a.totalScore + ' 分 · 截止 ' + fmtTime(a.deadline),
           (isExam && !sub && a.duration ? '<span class="timer" id="timer">--:--</span>' : '')
-          + '<button class="btn btn-ghost" id="back">← 返回列表</button>')
+          + '<button class="btn btn-ghost" id="back" type="button">← 返回列表</button>')
       + '<div class="work-grid">'
       + '  <div>'
       + '    <div class="card"><div class="card-head"><h3>题目要求</h3></div>'
       + '      <div class="card-body"><div class="problem">' + esc(a.description) + '</div></div></div>'
       + '    <div class="card"><div class="card-head"><h3>代码编辑</h3>'
-      + (sub ? '<span class="badge ok dot">已提交</span>' : '')
+      + (sub ? '<span class="badge ok dot">已提交</span>' : '<span class="sub" id="work-lang-tip">题目推荐语言：' + langName(a.language) + '</span>')
       + '      </div><div class="card-body">'
-      + editorHTML(sub ? sub.code : (a.starterCode || starterFor(a.language)), a.language, !!sub)
+      + editorHTML(initialCode, currentLang, !!sub)
       + '      </div>'
-      + '      <div class="card-body" style="padding-top:0"><div class="row">'
-      + '        <button class="btn btn-primary" id="submit"' + (sub ? ' disabled' : '') + '>' + (sub ? '已提交' : '提交并评分 →') + '</button>'
-      + '        <span class="sub">Ctrl + Enter 快捷提交</span>'
+      + '      <div class="card-body" style="padding-top:0"><div class="row wrap">'
+      + '        <button class="btn btn-primary" id="submit" type="button"' + (sub ? ' disabled' : '') + '>' + (sub ? '已提交' : '提交并评分 →') + '</button>'
+      + (!sub ? '<button class="btn btn-ghost" id="save-draft" type="button">保存草稿</button>' : '')
+      + '        <span class="sub">Ctrl + S 存草稿 · Ctrl + Enter 快捷提交</span>'
       + '      </div></div>'
       + '    </div>'
       + '  </div>'
@@ -2011,20 +2081,124 @@
     };
 
     var ta = view.querySelector('#code');
-    setupEditor(view, ta);
+    var syncGutter = setupEditor(view, ta);
     mountChat(view, user, a);
 
+    var draftStatusEl = view.querySelector('#draft-status');
+    var resetDraftBtn = view.querySelector('#reset-draft');
+    var langSelect = view.querySelector('#editor-lang');
+    var fileLabel = view.querySelector('.editor-bar .file');
+    var saveDraftTimer = null;
+    var submitting = false;
+
+    function updateDraftUI(text, saved) {
+      if (!draftStatusEl) return;
+      draftStatusEl.textContent = text || '';
+      draftStatusEl.classList.toggle('is-saved', !!saved);
+    }
+
+    function persistDraft(manual) {
+      if (sub || submitting) return;
+      var rec = saveDraft(user.id, a.id, { code: ta.value, language: currentLang });
+      updateDraftUI((manual ? '草稿已保存 · ' : '草稿已自动保存 · ') + fmtClock(rec.savedAt), true);
+      if (resetDraftBtn) resetDraftBtn.hidden = false;
+      if (manual) toast('草稿已保存到本地（' + fmtClock(rec.savedAt) + '）', 'ok');
+    }
+
     if (!sub) {
-      view.querySelector('#submit').onclick = doSubmit;
-      ta.addEventListener('keydown', function (e) {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); doSubmit(); }
+      if (savedDraft) {
+        updateDraftUI('已恢复本地草稿 · ' + fmtClock(savedDraft.savedAt), true);
+        if (resetDraftBtn) resetDraftBtn.hidden = false;
+      } else {
+        updateDraftUI('自动保存已开启', false);
+      }
+
+      ta.addEventListener('input', function () {
+        updateDraftUI('正在编辑…', false);
+        if (saveDraftTimer) clearTimeout(saveDraftTimer);
+        saveDraftTimer = setTimeout(function () { persistDraft(false); }, 800);
       });
+
+      var saveBtn = view.querySelector('#save-draft');
+      if (saveBtn) saveBtn.onclick = function () { persistDraft(true); };
+
+      if (langSelect) {
+        langSelect.onchange = function () {
+          var nextLang = langSelect.value;
+          var prevStarter = lastAutoStarter;
+          currentLang = nextLang;
+          setLastLang(user.id, currentLang);
+          if (fileLabel) fileLabel.textContent = langFile(currentLang);
+          var nextStarter = (currentLang === a.language) ? defaultCode : starterFor(currentLang);
+          if (!ta.value.trim() || ta.value === prevStarter) {
+            ta.value = nextStarter;
+            syncGutter();
+          }
+          lastAutoStarter = nextStarter;
+          persistDraft(false);
+          toast('已切换并记住语言：' + langName(currentLang), 'ok');
+        };
+      }
+
+      if (resetDraftBtn) {
+        resetDraftBtn.onclick = function () {
+          confirmBox('确定清空本地草稿并恢复题目初始代码模板吗？', '恢复模板').then(function (ok) {
+            if (!ok) return;
+            clearDraft(user.id, a.id);
+            currentLang = a.language;
+            if (langSelect) langSelect.value = currentLang;
+            if (fileLabel) fileLabel.textContent = langFile(currentLang);
+            ta.value = defaultCode;
+            lastAutoStarter = defaultCode;
+            syncGutter();
+            resetDraftBtn.hidden = true;
+            updateDraftUI('已恢复初始模板', false);
+            toast('已清除本地草稿并恢复模板', 'ok');
+          });
+        };
+      }
+
+      view.querySelector('#submit').onclick = requestSubmit;
+      ta.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); requestSubmit(); }
+      });
+
+      function onDocKey(e) {
+        if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+          e.preventDefault();
+          persistDraft(true);
+        }
+      }
+      document.addEventListener('keydown', onDocKey);
+      window.addEventListener('hashchange', function cleanKey() {
+        document.removeEventListener('keydown', onDocKey);
+        if (saveDraftTimer) clearTimeout(saveDraftTimer);
+        window.removeEventListener('hashchange', cleanKey);
+      });
+
       if (isExam && a.duration) startTimer(remain);
     }
 
-    function doSubmit() {
+    function requestSubmit() {
+      if (submitting) return;
       var code = ta.value;
       if (!code.trim()) { toast('请先编写代码再提交', 'err'); return; }
+      var lineCnt = code.split('\n').length;
+      var charCnt = code.length;
+      var langWarn = currentLang !== a.language
+        ? '注意：题目推荐语言为 ' + langName(a.language) + '，当前编辑器选择为 ' + langName(currentLang) + '。'
+        : '';
+      var msg = langWarn + '确定提交《' + a.title + '》（' + langName(currentLang) + '，共 ' + lineCnt + ' 行 / ' + charCnt + ' 字符）并立即评分吗？提交后将锁定作答并写入学习轨迹。';
+      confirmBox(msg, '确认提交').then(function (ok) {
+        if (ok) doSubmit();
+      });
+    }
+
+    function doSubmit() {
+      if (submitting) return;
+      var code = ta.value;
+      if (!code.trim()) { toast('请先编写代码再提交', 'err'); return; }
+      submitting = true;
       var btn = view.querySelector('#submit');
       btn.disabled = true;
       btn.textContent = '判题中…';
@@ -2034,18 +2208,25 @@
 
       var elapsed = Math.round((Date.now() - startAt) / 1000);
       Judge.run({
-        code: code, language: a.language,
+        code: code, language: currentLang,
         expectedOutput: a.expectedOutput, totalScore: a.totalScore
       }).then(function (res) {
         Store.addEvent({ type: 'submit', assignmentId: a.id, payload: { score: res.score } });
         var rec = Store.addSubmission({
-          assignmentId: a.id, studentId: user.id, language: a.language,
+          assignmentId: a.id, studentId: user.id, language: currentLang,
           code: code, submittedAt: Date.now(), elapsed: elapsed,
           score: res.score, max: res.max, status: res.status, judge: res
         });
+        clearDraft(user.id, a.id);
         if (timerId) { clearInterval(timerId); timerId = null; }
         view.querySelector('#result-panel').innerHTML = resultPanelHTML(rec, a);
         refreshFX(view.querySelector('#result-panel'));
+        ta.readOnly = true;
+        if (langSelect) langSelect.disabled = true;
+        var saveBtn2 = view.querySelector('#save-draft');
+        if (saveBtn2) saveBtn2.remove();
+        if (resetDraftBtn) resetDraftBtn.hidden = true;
+        updateDraftUI('已提交并锁定', true);
         btn.textContent = '已提交';
         toast('提交成功，得分 ' + res.score + ' 分', res.score >= res.max ? 'ok' : '');
         var t = view.querySelector('#timer');
@@ -2081,17 +2262,28 @@
   }
 
   function editorHTML(value, lang, readonly) {
+    var langCtrl = readonly
+      ? '<span class="lang-chip">' + langName(lang) + '</span>'
+      : '<select class="editor-lang-select" id="editor-lang" aria-label="编程语言">'
+        + ['c', 'cpp', 'java', 'python'].map(function (k) {
+            return '<option value="' + k + '"' + (k === lang ? ' selected' : '') + '>' + langName(k) + '</option>';
+          }).join('')
+        + '</select>';
     return '<div class="editor">'
       + '  <div class="editor-bar">'
       + '    <div class="dot3"><i></i><i></i><i></i></div>'
       + '    <span class="file">' + langFile(lang) + '</span>'
-      + '    <div class="right"><span class="lang-chip">' + langName(lang) + '</span></div>'
+      + '    <div class="right">' + langCtrl + '</div>'
       + '  </div>'
       + '  <div class="editor-body">'
       + '    <div class="gutter" id="gutter"></div>'
       + '    <textarea id="code" spellcheck="false"' + (readonly ? ' readonly' : '') + '>' + esc(value) + '</textarea>'
       + '  </div>'
-      + '  <div class="editor-foot"><span class="hint">Tab 缩进 4 空格' + (readonly ? ' · 已提交' : ' · Ctrl + Enter 提交') + '</span></div>'
+      + '  <div class="editor-foot">'
+      + '    <span class="hint">Tab 缩进 4 空格' + (readonly ? ' · 已提交' : ' · Ctrl + S 存草稿 · Ctrl + Enter 提交') + '</span>'
+      + '    <span class="draft-status" id="draft-status"></span>'
+      + (!readonly ? '<button type="button" class="editor-foot-btn" id="reset-draft" hidden>恢复模板</button>' : '')
+      + '  </div>'
       + '</div>';
   }
 
@@ -2115,6 +2307,7 @@
         sync();
       }
     });
+    return sync;
   }
 
   function emptyResultHTML() {
