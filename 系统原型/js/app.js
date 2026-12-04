@@ -15,6 +15,17 @@
   var toastRoot = document.getElementById('toast-root');
   var svgUid = 0;
 
+  // 在途判题登记表与当前答题页挂载令牌（防止慢判题切页串题、重进重复提交覆盖成绩）
+  var pendingSubmits = {};
+  var pendingEpoch = 0;
+  var workMountSeq = 0;
+  var activeWorkMount = null;
+
+  function clearPendingSubmits() {
+    pendingEpoch++;
+    pendingSubmits = {};
+  }
+
   var CHEVRON_SVG = '<svg class="dropdown-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>';
 
   /* ================================================================
@@ -869,6 +880,10 @@
   }
 
   function render() {
+    // 任何路由切换或重绘前立刻使旧答题页挂载句柄失效，杜绝异步回调误写新页面 DOM
+    activeWorkMount = null;
+    workMountSeq++;
+
     var user = Store.currentUser();
     if (!user) {
       lastShellKey = '';
@@ -1283,6 +1298,7 @@
         if (badge) badge.textContent = fxState.cursorEnabled ? '已开启' : '已关闭';
         toast(fxState.cursorEnabled ? '已开启自定义光标' : '已切换为系统光标');
       } else if (val === 'logout') {
+        clearPendingSubmits();
         Store.logout();
         location.hash = '';
         render();
@@ -1819,6 +1835,22 @@
             a.totalScore
           ]);
         });
+        st.extraSubs.forEach(function (s) {
+          var stu = Store.userById(s.studentId) || { name: '已移出学生', no: '—', className: '' };
+          var statusText = stu.className ? ('已提交（已转班至' + stu.className + '）') : '已提交（已转班）';
+          rows.push([
+            a.title,
+            a.className,
+            langName(a.language),
+            stu.name,
+            stu.no || '—',
+            statusText,
+            fmtTime(s.submittedAt),
+            fmtDuration(s.elapsed),
+            s.score,
+            a.totalScore
+          ]);
+        });
       });
       if (!rows.length) {
         toast('所选题目对应班级暂无学生数据', 'err');
@@ -1888,7 +1920,8 @@
             + '</div></div></div>'
           : '')
       + (extraSubs.length
-          ? '<div class="card"><div class="card-head"><h3>历史转班提交</h3><span class="sub">共 ' + extraSubs.length + ' 份（不计入本班应交统计）</span></div>'
+          ? '<div class="card"><div class="card-head"><h3>历史转班提交</h3><span class="sub">共 ' + extraSubs.length + ' 份（不计入本班应交统计，导出 CSV 时已标注）</span>'
+            + '<div class="actions"><button type="button" class="btn btn-ghost btn-sm" id="export-extra-csv">' + exportSVG + '<span>导出转班记录 CSV</span></button></div></div>'
             + '<div class="card-body"><div class="row wrap">'
             + extraSubs.map(function (s) {
                 var stu = Store.userById(s.studentId) || { name: '已移出学生', no: '—' };
@@ -1958,9 +1991,37 @@
       };
     });
 
+    function buildExtraDetailRow(s) {
+      var stu = Store.userById(s.studentId) || { name: '已移出学生', no: '—', className: '' };
+      var j = s.judge || {};
+      var deduct = (j.items || []).filter(function (i) { return i.deduction < 0; }).map(function (i) { return i.label; }).join('；');
+      var statusText = stu.className ? ('已提交（已转班至' + stu.className + '）') : '已提交（已转班）';
+      return [
+        stu.name,
+        stu.no || '—',
+        a.className,
+        statusText,
+        fmtTime(s.submittedAt),
+        fmtDuration(s.elapsed),
+        s.score,
+        s.max,
+        deduct || '无扣分'
+      ];
+    }
+
+    function getFilteredExtraSubs() {
+      if (detailFilter === 'missing') return [];
+      return extraSubs.filter(function (s) {
+        if (detailFilter === 'full') return s.score >= s.max;
+        if (detailFilter === 'deducted') return s.score < s.max;
+        return true;
+      });
+    }
+
     view.querySelector('#export-detail-csv').onclick = function () {
       var list = getDetailRows();
-      if (!list.length) {
+      var extras = getFilteredExtraSubs();
+      if (!list.length && !extras.length) {
         toast('当前筛选条件下暂无可导出的学生记录', 'err');
         return;
       }
@@ -1985,10 +2046,22 @@
           deduct || '无扣分'
         ];
       });
+      extras.forEach(function (s) { rows.push(buildExtraDetailRow(s)); });
       var safeTitle = String(a.title || '作业').replace(/[\\/:*?"<>|]/g, '_');
       downloadCSV('码尺-' + safeTitle + '-' + a.className + '-' + csvDateTag() + '.csv', headers, rows);
-      toast('已导出《' + a.title + '》CSV（共 ' + rows.length + ' 条记录）', 'ok');
+      toast('已导出《' + a.title + '》CSV（共 ' + rows.length + ' 条记录' + (extras.length ? '，含 ' + extras.length + ' 条历史转班' : '') + '）', 'ok');
     };
+
+    var exportExtraBtn = view.querySelector('#export-extra-csv');
+    if (exportExtraBtn) {
+      exportExtraBtn.onclick = function () {
+        var headers = ['学生', '学号', '原布置班级', '提交状态', '提交时间', '用时', '得分', '满分', '主要扣分'];
+        var rows = extraSubs.map(buildExtraDetailRow);
+        var safeTitle = String(a.title || '作业').replace(/[\\/:*?"<>|]/g, '_');
+        downloadCSV('码尺-' + safeTitle + '-历史转班-' + csvDateTag() + '.csv', headers, rows);
+        toast('已导出历史转班 CSV（共 ' + rows.length + ' 条记录）', 'ok');
+      };
+    }
 
     view.querySelector('#back').onclick = function () {
       location.hash = '#/' + (isExam ? 'teacher/exam' : 'teacher/homework');
@@ -2159,27 +2232,34 @@
     }
 
     var isExam = a.type === 'exam';
+    var submitKey = user.id + ':' + a.id;
+    var myMountToken = ++workMountSeq;
     var sub = Store.findSubmission(a.id, user.id);
-    var savedDraft = !sub ? loadDraft(user.id, a.id) : null;
-    var rememberedLang = !sub ? getLastLang(user.id) : '';
+    var pending = !sub ? (pendingSubmits[submitKey] || null) : null;
+    var savedDraft = (!sub && !pending) ? loadDraft(user.id, a.id) : null;
+    var rememberedLang = (!sub && !pending) ? getLastLang(user.id) : '';
     var defaultCode = a.starterCode || starterFor(a.language);
     var currentLang = sub
       ? (sub.language || a.language)
-      : (savedDraft && savedDraft.language)
-        ? savedDraft.language
-        : (rememberedLang || a.language || 'c');
+      : pending
+        ? pending.language
+        : (savedDraft && savedDraft.language)
+          ? savedDraft.language
+          : (rememberedLang || a.language || 'c');
     var initialCode = sub
       ? sub.code
-      : (savedDraft && typeof savedDraft.code === 'string')
-        ? savedDraft.code
-        : (currentLang === a.language ? defaultCode : starterFor(currentLang));
+      : pending
+        ? pending.code
+        : (savedDraft && typeof savedDraft.code === 'string')
+          ? savedDraft.code
+          : (currentLang === a.language ? defaultCode : starterFor(currentLang));
     var lastAutoStarter = (currentLang === a.language) ? defaultCode : starterFor(currentLang);
 
-    var startAt = sub ? sub.submittedAt - (sub.elapsed || 0) * 1000 : Date.now();
+    var startAt = sub ? sub.submittedAt - (sub.elapsed || 0) * 1000 : (pending ? pending.startAt : Date.now());
     var remain = isExam && a.duration ? Math.max(0, Math.round((startAt + a.duration * 60000 - Date.now()) / 1000)) : 0;
 
     function buildLangTipText() {
-      if (!savedDraft && rememberedLang && currentLang === rememberedLang && currentLang !== a.language) {
+      if (!savedDraft && !pending && rememberedLang && currentLang === rememberedLang && currentLang !== a.language) {
         return '已沿用上次语言：' + langName(currentLang) + '（题目推荐：' + langName(a.language) + '）';
       }
       if (currentLang !== a.language) {
@@ -2188,6 +2268,7 @@
       return '题目推荐语言：' + langName(a.language);
     }
 
+    var isLocked = !!sub || !!pending;
     view.innerHTML = ''
       + pageHeadHTML((isExam ? '限时考试' : '编程实验') + ' · ' + langName(a.language), a.title,
           a.className + ' · 满分 ' + a.totalScore + ' 分 · 截止 ' + fmtTime(a.deadline),
@@ -2198,18 +2279,24 @@
       + '    <div class="card"><div class="card-head"><h3>题目要求</h3></div>'
       + '      <div class="card-body"><div class="problem">' + esc(a.description) + '</div></div></div>'
       + '    <div class="card"><div class="card-head"><h3>代码编辑</h3>'
-      + (sub ? '<span class="badge ok dot">已提交</span>' : '<span class="sub" id="work-lang-tip">' + esc(buildLangTipText()) + '</span>')
+      + (sub ? '<span class="badge ok dot">已提交</span>'
+          : pending ? '<span class="badge info dot" id="work-lang-tip">判题进行中，已锁定作答</span>'
+          : '<span class="sub" id="work-lang-tip">' + esc(buildLangTipText()) + '</span>')
       + '      </div><div class="card-body">'
       + editorHTML(initialCode, currentLang, !!sub)
       + '      </div>'
       + '      <div class="card-body" style="padding-top:0"><div class="row wrap">'
-      + '        <button class="btn btn-primary" id="submit" type="button"' + (sub ? ' disabled' : '') + '>' + (sub ? '已提交' : '提交并评分 →') + '</button>'
-      + (!sub ? '<button class="btn btn-ghost" id="save-draft" type="button">保存草稿</button>' : '')
+      + '        <button class="btn btn-primary" id="submit" type="button"' + (isLocked ? ' disabled' : '') + '>' + (sub ? '已提交' : (pending ? '判题中…' : '提交并评分 →')) + '</button>'
+      + (!sub ? '<button class="btn btn-ghost" id="save-draft" type="button"' + (pending ? ' disabled' : '') + '>保存草稿</button>' : '')
       + '        <span class="sub">Ctrl + S 存草稿 · Ctrl + Enter 快捷提交</span>'
       + '      </div></div>'
       + '    </div>'
       + '  </div>'
-      + '  <div id="result-panel">' + (sub ? resultPanelHTML(sub, a) : emptyResultHTML()) + '</div>'
+      + '  <div id="result-panel">'
+      + (sub ? resultPanelHTML(sub, a)
+          : pending ? loadingHTML('正在编译与判分', '系统正在运行测试并逐行比对标准输出，请稍候…')
+          : emptyResultHTML())
+      + '  </div>'
       + '</div>';
 
     var ta = view.querySelector('#code');
@@ -2222,10 +2309,15 @@
     var langTipEl = view.querySelector('#work-lang-tip');
     var fileLabel = view.querySelector('.editor-bar .file');
     var saveBtn = view.querySelector('#save-draft');
+    var submitBtn = view.querySelector('#submit');
     var saveDraftTimer = null;
     var draftDirty = false;
-    var submitting = false;
+    var submitting = !!pending;
     var submittedDone = !!sub;
+
+    function isStillMounted() {
+      return activeWorkMount && activeWorkMount.token === myMountToken && activeWorkMount.key === submitKey;
+    }
 
     function updateDraftUI(text, saved) {
       if (!draftStatusEl) return;
@@ -2236,6 +2328,63 @@
     function updateLangTip() {
       if (langTipEl) langTipEl.textContent = buildLangTipText();
     }
+
+    function applyPendingLockUI(codeText, langCode) {
+      submitting = true;
+      currentLang = langCode;
+      ta.value = codeText;
+      ta.readOnly = true;
+      syncGutter();
+      if (langSelect) { langSelect.value = langCode; langSelect.disabled = true; }
+      if (fileLabel) fileLabel.textContent = langFile(langCode);
+      if (saveBtn) saveBtn.disabled = true;
+      if (resetDraftBtn) resetDraftBtn.disabled = true;
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '判题中…'; }
+      if (langTipEl) { langTipEl.className = 'badge info dot'; langTipEl.textContent = '判题进行中，已锁定作答'; }
+      updateDraftUI('正在判题（已锁定）', false);
+    }
+
+    function applySubmittedUI(rec) {
+      submittedDone = true;
+      submitting = false;
+      ta.readOnly = true;
+      if (langSelect) langSelect.disabled = true;
+      var rp = view.querySelector('#result-panel');
+      if (rp) {
+        rp.innerHTML = resultPanelHTML(rec, a);
+        refreshFX(rp);
+      }
+      if (saveBtn && saveBtn.parentNode) saveBtn.remove();
+      if (resetDraftBtn) resetDraftBtn.hidden = true;
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '已提交'; }
+      if (langTipEl) { langTipEl.className = 'badge ok dot'; langTipEl.textContent = '已提交'; }
+      updateDraftUI('已提交并锁定', true);
+      var t = view.querySelector('#timer');
+      if (t) t.remove();
+    }
+
+    function applySubmitFailedUI(savedSnap) {
+      submitting = false;
+      ta.readOnly = false;
+      if (langSelect) langSelect.disabled = false;
+      if (saveBtn) saveBtn.disabled = false;
+      if (resetDraftBtn) { resetDraftBtn.disabled = false; resetDraftBtn.hidden = false; }
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '提交并评分 →'; }
+      if (langTipEl) {
+        langTipEl.className = 'sub';
+        langTipEl.textContent = buildLangTipText();
+      }
+      updateDraftUI('判题失败，草稿已保留 · ' + fmtClock(savedSnap && savedSnap.savedAt), true);
+      var rp = view.querySelector('#result-panel');
+      if (rp) { rp.innerHTML = emptyResultHTML(); refreshFX(rp); }
+    }
+
+    activeWorkMount = {
+      key: submitKey,
+      token: myMountToken,
+      onSubmitted: applySubmittedUI,
+      onFailed: applySubmitFailedUI
+    };
 
     function persistDraft(manual) {
       if (submittedDone || submitting) return;
@@ -2260,7 +2409,9 @@
     };
 
     if (!sub) {
-      if (savedDraft) {
+      if (pending) {
+        applyPendingLockUI(pending.code, pending.language);
+      } else if (savedDraft) {
         updateDraftUI('已恢复本地草稿 · ' + fmtClock(savedDraft.savedAt), true);
         if (resetDraftBtn) resetDraftBtn.hidden = false;
       } else {
@@ -2301,7 +2452,7 @@
         resetDraftBtn.onclick = function () {
           if (submittedDone || submitting) return;
           confirmBox('确定清空本地草稿并恢复题目初始代码模板吗？', '恢复模板').then(function (ok) {
-            if (!ok || submittedDone || submitting) return;
+            if (!ok || !isStillMounted() || submittedDone || submitting) return;
             if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
             draftDirty = false;
             clearDraft(user.id, a.id);
@@ -2320,7 +2471,7 @@
         };
       }
 
-      view.querySelector('#submit').onclick = requestSubmit;
+      if (submitBtn) submitBtn.onclick = requestSubmit;
       ta.addEventListener('keydown', function (e) {
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); requestSubmit(); }
       });
@@ -2337,6 +2488,7 @@
       window.addEventListener('beforeunload', onBeforeLeave);
       window.addEventListener('hashchange', function cleanKey() {
         flushPendingDraft();
+        if (activeWorkMount && activeWorkMount.token === myMountToken) activeWorkMount = null;
         document.removeEventListener('keydown', onDocKey);
         window.removeEventListener('pagehide', onBeforeLeave);
         window.removeEventListener('beforeunload', onBeforeLeave);
@@ -2344,11 +2496,11 @@
         window.removeEventListener('hashchange', cleanKey);
       });
 
-      if (isExam && a.duration) startTimer(remain);
+      if (isExam && a.duration && !pending) startTimer(remain);
     }
 
     function requestSubmit() {
-      if (submittedDone || submitting) return;
+      if (submittedDone || submitting || pendingSubmits[submitKey]) return;
       var snapCode = ta.value;
       var snapLang = currentLang;
       if (!snapCode.trim()) { toast('请先编写代码再提交', 'err'); return; }
@@ -2359,78 +2511,79 @@
         : '';
       var msg = langWarn + '确定提交《' + a.title + '》（' + langName(snapLang) + '，共 ' + lineCnt + ' 行 / ' + charCnt + ' 字符）并立即评分吗？提交后将锁定作答并写入学习轨迹。';
       confirmBox(msg, '确认提交').then(function (ok) {
-        if (ok) doSubmit(snapCode, snapLang);
+        if (ok && isStillMounted()) doSubmit(snapCode, snapLang);
       });
     }
 
     function doSubmit(forcedCode, forcedLang) {
-      if (submittedDone || submitting) return;
+      if (submittedDone || submitting || pendingSubmits[submitKey] || Store.findSubmission(a.id, user.id)) return;
       var submitCode = (typeof forcedCode === 'string') ? forcedCode : ta.value;
       var submitLang = forcedLang || currentLang;
       if (!submitCode.trim()) { toast('请先编写代码再提交', 'err'); return; }
 
-      // 立即锁定代码、语言与草稿操作，确保判题与存档严格使用同一份快照
-      submitting = true;
+      // 先落盘草稿快照再锁定界面：判题成功会清除草稿；判题失败或中途刷新，最后一段代码 100% 不丢失
       if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
       draftDirty = false;
-      currentLang = submitLang;
-      ta.value = submitCode;
-      ta.readOnly = true;
-      if (langSelect) { langSelect.value = submitLang; langSelect.disabled = true; }
-      if (fileLabel) fileLabel.textContent = langFile(submitLang);
-      if (saveBtn) saveBtn.disabled = true;
-      if (resetDraftBtn) resetDraftBtn.disabled = true;
-      updateDraftUI('正在判题（已锁定）', false);
+      var preSnap = saveDraft(user.id, a.id, { code: submitCode, language: submitLang });
 
-      var btn = view.querySelector('#submit');
-      btn.disabled = true;
-      btn.textContent = '判题中…';
+      applyPendingLockUI(submitCode, submitLang);
       var panel = view.querySelector('#result-panel');
-      panel.innerHTML = loadingHTML('正在编译与判分', '系统正在运行测试并逐行比对标准输出，请稍候…');
-      refreshFX(panel);
+      if (panel) {
+        panel.innerHTML = loadingHTML('正在编译与判分', '系统正在运行测试并逐行比对标准输出，请稍候…');
+        refreshFX(panel);
+      }
 
       var elapsed = Math.round((Date.now() - startAt) / 1000);
+      var entry = {
+        key: submitKey,
+        epoch: pendingEpoch,
+        userId: user.id,
+        assignmentId: a.id,
+        code: submitCode,
+        language: submitLang,
+        startAt: startAt
+      };
+      pendingSubmits[submitKey] = entry;
+
       Judge.run({
         code: submitCode, language: submitLang,
         expectedOutput: a.expectedOutput, totalScore: a.totalScore
       }).then(function (res) {
-        submittedDone = true;
-        Store.addEvent({ type: 'submit', assignmentId: a.id, payload: { score: res.score } });
-        var rec = Store.addSubmission({
-          assignmentId: a.id, studentId: user.id, language: submitLang,
-          code: submitCode, submittedAt: Date.now(), elapsed: elapsed,
-          score: res.score, max: res.max, status: res.status, judge: res
-        });
+        // 若期间已重置数据、退出登录或请求已过期，直接丢弃，防止污染数据
+        if (entry.epoch !== pendingEpoch || pendingSubmits[submitKey] !== entry) return;
+        delete pendingSubmits[submitKey];
+
+        // 幂等保护：同一学生同一题目仅记录一次提交事件与答卷
+        var existing = Store.findSubmission(a.id, user.id);
+        var rec = existing;
+        if (!existing) {
+          Store.addEvent({ type: 'submit', studentId: user.id, assignmentId: a.id, payload: { score: res.score } });
+          rec = Store.addSubmission({
+            assignmentId: a.id, studentId: user.id, language: submitLang,
+            code: submitCode, submittedAt: Date.now(), elapsed: elapsed,
+            score: res.score, max: res.max, status: res.status, judge: res
+          });
+        }
         clearDraft(user.id, a.id);
         if (timerId) { clearInterval(timerId); timerId = null; }
-        if (view.isConnected) {
-          var rp = view.querySelector('#result-panel');
-          if (rp) {
-            rp.innerHTML = resultPanelHTML(rec, a);
-            refreshFX(rp);
-          }
-          if (saveBtn) saveBtn.remove();
-          if (resetDraftBtn) resetDraftBtn.hidden = true;
-          updateDraftUI('已提交并锁定', true);
-          btn.textContent = '已提交';
-          var t = view.querySelector('#timer');
-          if (t) t.remove();
+
+        // 仅当当前挂载页面正好是本题（支持中途切走后又切回本题），才更新 DOM；绝不串写到其他题目页面
+        if (activeWorkMount && activeWorkMount.key === submitKey) {
+          activeWorkMount.onSubmitted(rec);
+          toast('提交成功，得分 ' + rec.score + ' 分', rec.score >= rec.max ? 'ok' : '');
+        } else {
+          toast('《' + a.title + '》判分完成，得分 ' + rec.score + ' 分', rec.score >= rec.max ? 'ok' : '');
         }
-        toast('提交成功，得分 ' + res.score + ' 分', res.score >= res.max ? 'ok' : '');
       }, function (err) {
-        submitting = false;
-        if (view.isConnected) {
-          ta.readOnly = false;
-          if (langSelect) langSelect.disabled = false;
-          if (saveBtn) saveBtn.disabled = false;
-          if (resetDraftBtn) resetDraftBtn.disabled = false;
-          btn.disabled = false;
-          btn.textContent = '提交并评分 →';
-          updateDraftUI('判题未完成，可重试提交', false);
-          var rp = view.querySelector('#result-panel');
-          if (rp) { rp.innerHTML = emptyResultHTML(); refreshFX(rp); }
+        if (entry.epoch !== pendingEpoch || pendingSubmits[submitKey] !== entry) return;
+        delete pendingSubmits[submitKey];
+
+        // 判题失败时确保最终编辑代码保留在本地草稿，刷新后可完整恢复
+        var failSnap = saveDraft(user.id, a.id, { code: submitCode, language: submitLang }) || preSnap;
+        if (activeWorkMount && activeWorkMount.key === submitKey) {
+          activeWorkMount.onFailed(failSnap);
         }
-        toast('判题失败：' + (err && err.message ? err.message : '请稍后重试'), 'err');
+        toast('《' + a.title + '》判题失败：' + (err && err.message ? err.message : '请稍后重试（代码已保留在本地草稿）'), 'err');
       });
     }
 
@@ -3280,6 +3433,7 @@
     view.querySelector('#reset-data').onclick = function () {
       confirmBox('将清空当前所有账号、题目、提交记录与本地草稿，恢复到演示初始状态。确定继续？', '重置').then(function (ok) {
         if (!ok) return;
+        clearPendingSubmits();
         clearAllLocalPrefs();
         Store.resetAll();
         toast('已重置全部演示数据与本地草稿', 'ok');
