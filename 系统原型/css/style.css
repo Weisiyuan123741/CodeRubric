@@ -1163,6 +1163,74 @@ textarea.code:focus { border-color: #60A5FA; box-shadow: 0 0 0 3px rgba(0, 113, 
 .empty h4 { font-size: 16.5px; margin-bottom: 6px; }
 .empty p { font-size: 14px; color: var(--muted); }
 
+/* 状态页与加载态（C6：404 / 403 无权限 / 加载中骨架屏与旋转指示器） */
+.state-card { max-width: 580px; margin: 28px auto; }
+.state-wrap { text-align: center; padding: 48px 28px; }
+.state-badge-row { display: inline-flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.state-ic {
+  width: 54px;
+  height: 54px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 113, 227, .10);
+  border: 1px solid rgba(0, 113, 227, .22);
+  color: var(--primary);
+}
+.state-ic.is-warn { background: var(--warn-bg); border-color: rgba(180, 83, 9, .22); color: var(--warn); }
+.state-ic.is-bad { background: var(--bad-bg); border-color: rgba(190, 18, 60, .22); color: var(--bad); }
+.state-code {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, .06);
+  color: var(--text-2);
+}
+.state-wrap h3 { font-size: 22px; color: var(--ink); margin-bottom: 10px; letter-spacing: -.02em; }
+.state-wrap p { font-size: 15px; line-height: 1.7; color: var(--text-2); max-width: 440px; margin: 0 auto; }
+.state-path {
+  display: inline-block;
+  margin-top: 14px;
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, .05);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--ink-2);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.state-actions { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 24px; }
+
+.lg-loading { text-align: center; padding: 48px 24px; }
+.lg-spinner {
+  width: 38px;
+  height: 38px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(0, 113, 227, .16);
+  border-top-color: var(--primary);
+  animation: lgSpin .82s linear infinite;
+}
+@keyframes lgSpin { to { transform: rotate(360deg); } }
+.lg-loading h4 { font-size: 16.5px; color: var(--ink); margin-bottom: 6px; }
+.lg-loading p { font-size: 14px; color: var(--muted); }
+.lg-skeleton-group { max-width: 320px; margin: 20px auto 0; display: grid; gap: 10px; }
+.lg-skeleton-line {
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(15, 23, 42, .06) 25%, rgba(0, 113, 227, .12) 50%, rgba(15, 23, 42, .06) 75%);
+  background-size: 200% 100%;
+  animation: lgShimmer 1.4s ease-in-out infinite;
+}
+.lg-skeleton-line.short { width: 64%; margin: 0 auto; }
+@keyframes lgShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+.boot-loading { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+
 .note { display: flex; gap: 10px; padding: 14px 16px; border-radius: 12px; font-size: 14px; line-height: 1.65; background: var(--primary-soft); color: #1E3A8A; border: 1px solid rgba(0, 113, 227, .16); }
 .note.warn { background: var(--warn-bg); border-color: #FDE68A; color: #92400E; }
 .note b { font-weight: 700; }

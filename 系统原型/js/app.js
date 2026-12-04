@@ -833,7 +833,10 @@
     if (as && !Store.currentUser()) {
       var map = { teacher: 'teacher1', student: 'student1', admin: 'admin' };
       var pwd = as === 'admin' ? 'admin123' : '123456';
-      if (map[as]) Store.login(map[as], pwd);
+      if (map[as]) {
+        Store.login(map[as], pwd);
+        if (!location.hash) location.hash = '';
+      }
     }
     window.addEventListener('hashchange', function () {
       window.scrollTo({ top: 0, behavior: 'auto' });
@@ -1296,18 +1299,72 @@
     return h || '';
   }
 
+  function loadingHTML(title, desc) {
+    return '<div class="card"><div class="card-body"><div class="lg-loading" role="status" aria-live="polite">'
+      + '<div class="lg-spinner" aria-hidden="true"></div>'
+      + '<h4>' + esc(title || '正在加载') + '</h4>'
+      + '<p>' + esc(desc || '请稍候，正在准备页面数据…') + '</p>'
+      + '<div class="lg-skeleton-group" aria-hidden="true">'
+      + '  <div class="lg-skeleton-line"></div>'
+      + '  <div class="lg-skeleton-line short"></div>'
+      + '</div></div></div></div>';
+  }
+
+  function renderStatePage(opts) {
+    var user = Store.currentUser();
+    var view = app.querySelector('#view');
+    if (!view) return;
+    var icTone = opts.tone === 'bad' ? ' is-bad' : (opts.tone === 'warn' ? ' is-warn' : '');
+    var homeTarget = user ? ('#' + (firstAllowedPath(user.role) || homePath(user.role))) : '#';
+    view.innerHTML = ''
+      + '<div class="card state-card"><div class="card-body"><div class="state-wrap">'
+      + '  <div class="state-badge-row">'
+      + '    <div class="state-ic' + icTone + '">' + (opts.iconSVG || ICONS.lock) + '</div>'
+      + '  </div>'
+      + '  <div><span class="state-code">' + esc(opts.code || 'INFO') + '</span></div>'
+      + '  <h3 style="margin-top:14px">' + esc(opts.title || '页面状态提示') + '</h3>'
+      + '  <p>' + esc(opts.desc || '') + '</p>'
+      + (opts.path ? '<div class="state-path">#' + esc(opts.path) + '</div>' : '')
+      + '  <div class="state-actions">'
+      + '    <button class="btn btn-primary" id="state-home" type="button">' + esc(opts.homeLabel || '返回工作台') + '</button>'
+      + (opts.showBack ? '<button class="btn btn-ghost" id="state-back" type="button">返回上一页</button>' : '')
+      + '  </div>'
+      + '</div></div></div>';
+    var hBtn = view.querySelector('#state-home');
+    if (hBtn) hBtn.onclick = function () { location.hash = homeTarget; };
+    var bBtn = view.querySelector('#state-back');
+    if (bBtn) bBtn.onclick = function () {
+      if (window.history.length > 1) window.history.back();
+      else location.hash = homeTarget;
+    };
+  }
+
   function route(user) {
     var path = currentPath();
     var seg = path.split('?')[0].split('/').filter(Boolean);
 
-    if (!path || seg[0] !== user.role) {
+    if (!path || !seg.length) {
       location.hash = '#' + (firstAllowedPath(user.role) || homePath(user.role));
+      return;
+    }
+
+    var isKnownRole = seg[0] === 'teacher' || seg[0] === 'student' || seg[0] === 'admin';
+    if (!isKnownRole) {
+      setActiveNav('');
+      renderNotFound(path);
+      return;
+    }
+
+    if (seg[0] !== user.role) {
+      setActiveNav('');
+      renderForbidden(null, '当前登录身份为「' + ROLE_LABEL[user.role] + '」，无权访问「' + ROLE_LABEL[seg[0]] + '」页面。', path);
       return;
     }
 
     var moduleId = routeModule(seg);
     if (moduleId && !Store.can(user.role, moduleId)) {
-      renderForbidden(moduleId);
+      setActiveNav('');
+      renderForbidden(moduleId, null, path);
       return;
     }
 
@@ -1315,12 +1372,19 @@
     setActiveNav(moduleId);
 
     try {
-      if (seg[0] === 'teacher') routeTeacher(seg, view, user);
-      else if (seg[0] === 'student') routeStudent(seg, view, user);
-      else routeAdmin(seg, view, user);
+      if (seg[0] === 'teacher') routeTeacher(seg, view, user, path);
+      else if (seg[0] === 'student') routeStudent(seg, view, user, path);
+      else routeAdmin(seg, view, user, path);
     } catch (err) {
       console.error(err);
-      view.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><div class="ic">!</div><h4>页面渲染失败</h4><p>' + esc(err.message) + '</p></div></div></div>';
+      renderStatePage({
+        code: '500 · RENDER ERROR',
+        tone: 'bad',
+        title: '页面渲染出现异常',
+        desc: err && err.message ? err.message : '请返回工作台重试。',
+        path: path,
+        showBack: true
+      });
     }
   }
 
@@ -1347,25 +1411,36 @@
     return null;
   }
 
-  function renderForbidden(moduleId) {
-    var user = Store.currentUser();
-    app.querySelector('#view').innerHTML = ''
-      + '<div class="card"><div class="card-body">'
-      + '  <div class="empty"><div class="ic">锁</div>'
-      + '    <h4>暂无访问权限</h4>'
-      + '    <p>当前角色无权访问「' + esc(MODULE_LABEL[moduleId] || '该模块') + '」，请联系管理员开通。</p>'
-      + '    <p style="margin-top:20px"><button class="btn btn-primary" id="go-home">返回可用页面</button></p>'
-      + '  </div></div></div>';
-    var btn = app.querySelector('#go-home');
-    if (btn) btn.onclick = function () {
-      location.hash = '#' + (firstAllowedPath(user.role) || homePath(user.role));
-    };
+  function renderForbidden(moduleId, customDesc, path) {
+    renderStatePage({
+      code: '403 · FORBIDDEN',
+      tone: 'warn',
+      iconSVG: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>',
+      title: '暂无访问权限',
+      desc: customDesc || ('当前角色无权访问「' + (MODULE_LABEL[moduleId] || '该模块') + '」，如需开通请联系管理员在权限矩阵中调整。'),
+      path: path || '',
+      homeLabel: '返回可用工作台',
+      showBack: true
+    });
+  }
+
+  function renderNotFound(path, customTitle, customDesc) {
+    renderStatePage({
+      code: '404 · NOT FOUND',
+      tone: 'primary',
+      iconSVG: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/><path d="M9 9l4 4M13 9l-4 4"/></svg>',
+      title: customTitle || '页面不存在',
+      desc: customDesc || '你访问的链接无效或内容已被移除，请检查地址或返回工作台继续使用。',
+      path: path || '',
+      homeLabel: '返回工作台',
+      showBack: true
+    });
   }
 
   /* ================================================================
      教师端
      ================================================================ */
-  function routeTeacher(seg, view, user) {
+  function routeTeacher(seg, view, user, path) {
     if (seg[1] === 'homework' && seg[2] === 'new') return pageAssignForm(view, user, 'homework');
     if (seg[1] === 'exam' && seg[2] === 'new') return pageAssignForm(view, user, 'exam');
     if (seg[1] === 'homework' && seg[2]) return pageAssignDetail(view, user, seg[2], 'homework');
@@ -1373,7 +1448,7 @@
     if (seg[1] === 'insight') return pageInsight(view, user);
     if (seg[1] === 'homework') return pageAssignList(view, user, 'homework');
     if (seg[1] === 'exam') return pageAssignList(view, user, 'exam');
-    view.innerHTML = '';
+    renderNotFound(path);
   }
 
   /* -------------------------------------------------- 布置作业 / 考试 */
@@ -1721,7 +1796,10 @@
 
   function pageAssignDetail(view, user, assignmentId, type) {
     var a = Store.getAssignment(assignmentId);
-    if (!a) { view.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><h4>题目不存在</h4></div></div></div>'; return; }
+    if (!a) {
+      renderNotFound(currentPath(), '题目不存在或已被删除', '请返回题目列表查看其他作业或试卷。');
+      return;
+    }
     var isExam = a.type === 'exam';
 
     var subs = Store.listSubmissions({ assignmentId: a.id });
@@ -1937,13 +2015,13 @@
   /* ================================================================
      学生端
      ================================================================ */
-  function routeStudent(seg, view, user) {
+  function routeStudent(seg, view, user, path) {
     if (seg[1] === 'homework') return pageStudentList(view, user, 'homework');
     if (seg[1] === 'exam') return pageStudentList(view, user, 'exam');
-    if (seg[1] === 'work') return pageWork(view, user, seg[2]);
+    if (seg[1] === 'work' && seg[2]) return pageWork(view, user, seg[2]);
     if (seg[1] === 'scores') return pageScores(view, user);
     if (seg[1] === 'track') return pageTrack(view, user);
-    view.innerHTML = '';
+    renderNotFound(path);
   }
 
   function pageStudentList(view, user, type) {
@@ -2035,9 +2113,12 @@
   /* -------------------------------------------------- 答题页 */
   function pageWork(view, user, assignmentId) {
     var a = Store.getAssignment(assignmentId);
-    if (!a) { view.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><h4>题目不存在</h4></div></div></div>'; return; }
+    if (!a) {
+      renderNotFound(currentPath(), '题目不存在或已被移除', '请返回作业列表选择有效题目。');
+      return;
+    }
     if (a.className !== user.className) {
-      view.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><h4>该题目不属于你的班级</h4><p>题目面向 ' + esc(a.className) + '</p></div></div></div>';
+      renderForbidden(null, '该题目面向「' + a.className + '」开放，当前账号所属班级为「' + (user.className || '未分配') + '」。', currentPath());
       return;
     }
 
@@ -2211,8 +2292,8 @@
       btn.disabled = true;
       btn.textContent = '判题中…';
       var panel = view.querySelector('#result-panel');
-      panel.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><div class="ic">…</div>'
-        + '<h4>正在编译运行</h4><p>系统正在比对输出结果，请稍候</p></div></div></div>';
+      panel.innerHTML = loadingHTML('正在编译与判分', '系统正在运行测试并逐行比对标准输出，请稍候…');
+      refreshFX(panel);
 
       var elapsed = Math.round((Date.now() - startAt) / 1000);
       Judge.run({
@@ -2825,11 +2906,11 @@
   /* ================================================================
      管理员端
      ================================================================ */
-  function routeAdmin(seg, view, user) {
+  function routeAdmin(seg, view, user, path) {
     if (seg[1] === 'users') return pageUsers(view, user);
     if (seg[1] === 'perms') return pagePerms(view, user);
     if (seg[1] === 'settings') return pageSettings(view, user);
-    view.innerHTML = '';
+    renderNotFound(path);
   }
 
   function pageUsers(view, user) {

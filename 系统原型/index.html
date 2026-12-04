@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>码尺 CodeRubric · 智能评分与过程评价平台</title>
-<link rel="stylesheet" href="css/style.css?v=23">
+<link rel="stylesheet" href="css/style.css?v=24">
 </head>
 <body>
   <!-- 苹果 Studio 浅色雕塑丝绸光波壁纸（去除生硬网格与杂线，纯粹柔和的冰蓝银白光影层次） -->
@@ -65,7 +65,15 @@
     </svg>
   </div>
 
-  <div id="app"></div>
+  <div id="app">
+    <div class="boot-loading" role="status" aria-live="polite">
+      <div class="lg-loading">
+        <div class="lg-spinner" aria-hidden="true"></div>
+        <h4>正在加载码尺 CodeRubric</h4>
+        <p>正在初始化课程与过程评价工作台…</p>
+      </div>
+    </div>
+  </div>
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-root"></div>
 
@@ -86,9 +94,9 @@
   <div id="cursor-dot" class="fx-cursor-dot" aria-hidden="true"></div>
 
   <script src="js/store.js"></script>
-  <script src="js/api.js?v=23"></script>
+  <script src="js/api.js?v=24"></script>
   <script src="js/judge.js"></script>
-  <script src="js/liquid-glass.js?v=23"></script>
-  <script src="js/app.js?v=23"></script>
+  <script src="js/liquid-glass.js?v=24"></script>
+  <script src="js/app.js?v=24"></script>
 </body>
 </html>
