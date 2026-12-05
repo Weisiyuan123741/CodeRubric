@@ -3,16 +3,100 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>码尺 CodeRubric · 智能评分系统</title>
-<link rel="stylesheet" href="css/style.css">
+<title>码尺 CodeRubric · 智能评分与过程评价平台</title>
+<link rel="stylesheet" href="css/style.css?v=26">
 </head>
 <body>
-  <div id="app"></div>
+  <!-- 苹果 Studio 浅色雕塑丝绸光波壁纸（去除生硬网格与杂线，纯粹柔和的冰蓝银白光影层次） -->
+  <div class="optical-canvas" aria-hidden="true">
+    <svg class="studio-wallpaper" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <linearGradient id="wpBase" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#F6F8FC"/>
+          <stop offset="52%" stop-color="#ECF2FA"/>
+          <stop offset="100%" stop-color="#F3F6FB"/>
+        </linearGradient>
+        <linearGradient id="wpSilk1" x1="0%" y1="0%" x2="100%" y2="85%">
+          <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.46"/>
+          <stop offset="48%" stop-color="#BFDBFE" stop-opacity="0.34"/>
+          <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+        </linearGradient>
+        <linearGradient id="wpSilk2" x1="100%" y1="0%" x2="10%" y2="100%">
+          <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.34"/>
+          <stop offset="45%" stop-color="#BAE6FD" stop-opacity="0.30"/>
+          <stop offset="100%" stop-color="#E2E8F0" stop-opacity="0.06"/>
+        </linearGradient>
+        <linearGradient id="wpSilk3" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#CBD5E1" stop-opacity="0.38"/>
+          <stop offset="55%" stop-color="#93C5FD" stop-opacity="0.24"/>
+          <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+        </linearGradient>
+        <linearGradient id="wpHighlight" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+          <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+          <stop offset="70%" stop-color="#E0F2FE" stop-opacity="0.48"/>
+          <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+        </linearGradient>
+        <filter id="wpSoft" x="-15%" y="-15%" width="130%" height="130%">
+          <feGaussianBlur stdDeviation="32"/>
+        </filter>
+        <filter id="wpCrisp" x="-10%" y="-10%" width="120%" height="120%">
+          <feGaussianBlur stdDeviation="12"/>
+        </filter>
+      </defs>
+
+      <rect width="1440" height="900" fill="url(#wpBase)"/>
+
+      <!-- 优雅雕塑感丝绸曲面（柔润的冷冰蓝与珍珠银白，无多余噪点） -->
+      <path d="M-120,210 C220,30 580,290 960,140 C1220,35 1400,110 1560,60 L1560,-120 L-120,-120 Z"
+            fill="url(#wpSilk1)" filter="url(#wpSoft)"/>
+
+      <path d="M-100,660 C260,440 620,620 1020,410 C1260,285 1420,340 1560,260 L1560,960 L-100,960 Z"
+            fill="url(#wpSilk2)" filter="url(#wpSoft)"/>
+
+      <path d="M-80,430 C280,260 660,470 1080,290 C1280,205 1440,250 1560,200 L1560,540 C1300,620 960,460 540,620 C240,735 40,660 -80,710 Z"
+            fill="url(#wpSilk3)" filter="url(#wpSoft)"/>
+
+      <!-- 柔和珍珠光泽高光脊线，在液态玻璃圆角边缘形成高级流动折射 -->
+      <path d="M-60,440 C310,275 680,465 1110,285 C1300,205 1440,245 1540,210"
+            fill="none" stroke="url(#wpHighlight)" stroke-width="26" stroke-linecap="round" filter="url(#wpCrisp)"/>
+      <path d="M-40,185 C300,45 640,240 1040,110 C1260,38 1410,85 1520,55"
+            fill="none" stroke="url(#wpHighlight)" stroke-width="20" stroke-linecap="round" filter="url(#wpCrisp)"/>
+    </svg>
+  </div>
+
+  <div id="app">
+    <div class="boot-loading" role="status" aria-live="polite">
+      <div class="lg-loading">
+        <div class="lg-spinner" aria-hidden="true"></div>
+        <h4>正在加载码尺 CodeRubric</h4>
+        <p>正在初始化课程与过程评价工作台…</p>
+      </div>
+    </div>
+  </div>
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-root"></div>
 
+  <!-- 回到顶部悬浮液态玻璃按钮（带滚动进度环） -->
+  <button id="back-to-top" class="back-top magnetic" type="button" aria-label="回到顶部" title="回到顶部">
+    <svg class="back-top-ring" viewBox="0 0 48 48" width="48" height="48" aria-hidden="true">
+      <circle class="ring-track" cx="24" cy="24" r="20.5"></circle>
+      <circle class="ring-fill" cx="24" cy="24" r="20.5"></circle>
+    </svg>
+    <svg class="back-top-arrow" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M8 12.5V3.5"></path>
+      <path d="M4 7.2L8 3.2L12 7.2"></path>
+    </svg>
+  </button>
+
+  <!-- 自定义光标（仅桌面端精准指针设备启用） -->
+  <div id="cursor-ring" class="fx-cursor-ring" aria-hidden="true"></div>
+  <div id="cursor-dot" class="fx-cursor-dot" aria-hidden="true"></div>
+
   <script src="js/store.js"></script>
+  <script src="js/api.js?v=26"></script>
   <script src="js/judge.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/liquid-glass.js?v=26"></script>
+  <script src="js/app.js?v=26"></script>
 </body>
 </html>
