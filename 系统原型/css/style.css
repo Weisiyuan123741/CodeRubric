@@ -74,17 +74,6 @@ body {
   display: block;
   object-fit: cover;
 }
-.studio-gl {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-  opacity: 0;
-  transition: opacity .8s ease;
-  z-index: 1;
-}
-.studio-gl.is-ready { opacity: 1; }
 
 /* View Transitions API 原生跨页景深溶解过渡 */
 .topbar-wrap { view-transition-name: topbar-shell; }
@@ -1937,14 +1926,16 @@ textarea.code:focus { border-color: #60A5FA; box-shadow: 0 0 0 3px rgba(0, 113, 
   @page { size: A4; margin: 14mm; }
   body { background: #FFFFFF !important; color: #0F172A !important; }
   .optical-canvas,
-  #app,
   #modal-root,
   #spotlight-root,
   #toast-root,
   #back-to-top,
   .fx-confetti-canvas { display: none !important; }
 
-  .print-report-root {
+  /* 未处于「导出达成度报告」状态时，常规浏览器打印正常输出当前页面，绝不隐藏 #app 或泄出旧报告 */
+  body:not(.is-printing-report) .print-report-root { display: none !important; }
+  body.is-printing-report #app { display: none !important; }
+  body.is-printing-report .print-report-root {
     display: block !important;
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
     color: #0F172A;

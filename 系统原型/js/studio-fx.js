@@ -1,11 +1,11 @@
 /* ==========================================================================
    码尺 CodeRubric · 现代视觉与微交互增强引擎（StudioFX）
-   - WebGL GLSL 极轻冰蓝珍珠丝绸流体壁纸（支持 prefers-reduced-motion 与后台暂停）
+   - 零常驻 GPU 轮询：背景采用静态雕塑丝绸 SVG，省电低负载
    - View Transitions API 原生平滑跨页转场封装
    - 指标卡数字弹簧计数 + 五维雷达与环形评分进场微动效
    - Canvas 2D 满分 100 分物理微粒子庆祝特效
    - 零依赖轻量原生代码语法高亮器（C / C++ / Java / Python）
-   - 字符级 LCS Diff 精准标红引擎
+   - 行级 LCS 对齐 + 字符级 LCS Diff 精准标红引擎
    - 严格原生 ES5（var + function），零第三方依赖
    ========================================================================== */
 
@@ -15,170 +15,10 @@
   var reduceMotion = !!(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   /* ========================================================================
-     1. WebGL GLSL 冰蓝珍珠丝绸流体壁纸（GPU 加速，极低功耗，支持无缝降级 SVG）
+     1. 静态低功耗壁纸占位接口（已关闭常驻 WebGL 流体循环以降低电脑功耗）
      ======================================================================== */
-  var glState = { started: false, raf: 0, mx: 0.5, my: 0.35, tmx: 0.5, tmy: 0.35, scroll: 0 };
-
   function initWallpaper() {
-    if (glState.started || reduceMotion) return;
-    var canvas = document.getElementById('studio-gl');
-    if (!canvas) return;
-    var gl = null;
-    try {
-      gl = canvas.getContext('webgl', { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
-    } catch (e) { gl = null; }
-    if (!gl) return;
-
-    var vertSrc = [
-      'attribute vec2 a_pos;',
-      'varying vec2 v_uv;',
-      'void main() {',
-      '  v_uv = a_pos * 0.5 + 0.5;',
-      '  gl_Position = vec4(a_pos, 0.0, 1.0);',
-      '}'
-    ].join('\n');
-
-    var fragSrc = [
-      'precision mediump float;',
-      'varying vec2 v_uv;',
-      'uniform float u_time;',
-      'uniform vec2 u_mouse;',
-      'uniform vec2 u_res;',
-      'uniform float u_scroll;',
-      '',
-      'float hash(vec2 p) {',
-      '  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);',
-      '}',
-      'float noise(vec2 p) {',
-      '  vec2 i = floor(p);',
-      '  vec2 f = fract(p);',
-      '  vec2 u = f * f * (3.0 - 2.0 * f);',
-      '  return mix(',
-      '    mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),',
-      '    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),',
-      '    u.y',
-      '  );',
-      '}',
-      'float fbm(vec2 p) {',
-      '  float v = 0.0;',
-      '  float a = 0.5;',
-      '  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);',
-      '  for (int i = 0; i < 4; i++) {',
-      '    v += a * noise(p);',
-      '    p = rot * p * 1.92;',
-      '    a *= 0.5;',
-      '  }',
-      '  return v;',
-      '}',
-      'void main() {',
-      '  vec2 uv = v_uv;',
-      '  float aspect = u_res.x / max(u_res.y, 1.0);',
-      '  vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5);',
-      '  float t = u_time * 0.22;',
-      '  p.y -= u_scroll * 0.20;',
-      '',
-      '  // 双层丝绸流场（清透冰蓝与珍珠银白，肉眼可见柔和流光与指针微光）',
-      '  vec2 q = vec2(fbm(p * 1.45 + vec2(t, t * 0.55)), fbm(p * 1.45 + vec2(-t * 0.6, t * 0.85) + 4.2));',
-      '  vec2 mShift = (u_mouse - 0.5) * 0.26;',
-      '  float f = fbm(p * 1.35 + q * 1.42 + mShift + vec2(t * 0.45, -t * 0.35));',
-      '  float ridge = smoothstep(0.28, 0.78, sin((p.x * 2.2 + p.y * 1.4 + f * 3.3) * 1.38) * 0.5 + 0.5);',
-      '',
-      '  vec3 cBase = vec3(0.952, 0.969, 0.992);',
-      '  vec3 cIce  = vec3(0.710, 0.845, 0.992);',
-      '  vec3 cSky  = vec3(0.515, 0.765, 0.988);',
-      '  vec3 cSilk = vec3(0.996, 0.999, 1.000);',
-      '',
-      '  vec3 col = mix(cBase, cIce, smoothstep(0.22, 0.78, f));',
-      '  col = mix(col, cSky, smoothstep(0.46, 0.90, q.x * 0.72 + f * 0.46) * 0.56);',
-      '  col = mix(col, cSilk, ridge * 0.50);',
-      '',
-      '  // 指针冰白镜面微光跟随',
-      '  float mDist = length((uv - u_mouse) * vec2(aspect, 1.0));',
-      '  col = mix(col, cSilk, smoothstep(0.42, 0.0, mDist) * 0.32);',
-      '',
-      '  gl_FragColor = vec4(col, 1.0);',
-      '}'
-    ].join('\n');
-
-    function compile(type, src) {
-      var sh = gl.createShader(type);
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        gl.deleteShader(sh);
-        return null;
-      }
-      return sh;
-    }
-
-    var vs = compile(gl.VERTEX_SHADER, vertSrc);
-    var fs = compile(gl.FRAGMENT_SHADER, fragSrc);
-    if (!vs || !fs) return;
-
-    var prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
-
-    var buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-
-    var aPos = gl.getAttribLocation(prog, 'a_pos');
-    var uTime = gl.getUniformLocation(prog, 'u_time');
-    var uMouse = gl.getUniformLocation(prog, 'u_mouse');
-    var uRes = gl.getUniformLocation(prog, 'u_res');
-    var uScroll = gl.getUniformLocation(prog, 'u_scroll');
-
-    gl.useProgram(prog);
-    gl.enableVertexAttribArray(aPos);
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-
-    function resize() {
-      // 低分辨率柔和采样（约 0.55x），流光更柔润且 GPU 负载极低
-      var scale = 0.55;
-      var w = Math.max(320, Math.round(global.innerWidth * scale));
-      var h = Math.max(200, Math.round(global.innerHeight * scale));
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-        gl.viewport(0, 0, w, h);
-      }
-    }
-    resize();
-    canvas.classList.add('is-ready');
-
-    global.addEventListener('resize', resize, { passive: true });
-    document.addEventListener('mousemove', function (e) {
-      glState.tmx = e.clientX / Math.max(1, global.innerWidth);
-      glState.tmy = 1 - e.clientY / Math.max(1, global.innerHeight);
-    }, { passive: true });
-    global.addEventListener('scroll', function () {
-      var docH = Math.max(1, document.documentElement.scrollHeight - global.innerHeight);
-      glState.scroll = Math.min(1, Math.max(0, (global.scrollY || 0) / docH));
-    }, { passive: true });
-
-    var startTime = performance.now();
-    var lastFrame = 0;
-
-    function frame(now) {
-      glState.raf = requestAnimationFrame(frame);
-      if (document.hidden) return;
-      // 柔和流光壁纸限帧 ~30fps 即可丝滑流动且省电
-      if (now - lastFrame < 32) return;
-      lastFrame = now;
-      glState.mx += (glState.tmx - glState.mx) * 0.04;
-      glState.my += (glState.tmy - glState.my) * 0.04;
-      gl.uniform1f(uTime, (now - startTime) * 0.001);
-      gl.uniform2f(uMouse, glState.mx, glState.my);
-      gl.uniform2f(uRes, canvas.width, canvas.height);
-      gl.uniform1f(uScroll, glState.scroll);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
-
-    glState.started = true;
-    glState.raf = requestAnimationFrame(frame);
+    // 静态 SVG 雕塑丝绸壁纸由 index.html 直接渲染，零后台 rAF 消耗
   }
 
   /* ========================================================================
@@ -499,15 +339,57 @@
     }
     var expLines = expRaw ? expRaw.split('\n') : [];
     var actLines = actRaw ? actRaw.split('\n') : [];
-    var maxL = Math.max(expLines.length, actLines.length);
+    var n = expLines.length, m = actLines.length;
     var expOut = [], actOut = [];
-    for (var i = 0; i < maxL; i++) {
-      var el = i < expLines.length ? expLines[i] : '';
-      var al = i < actLines.length ? actLines[i] : '';
-      var res = diffLineChars(el, al);
-      expOut.push(res.expHTML);
-      actOut.push(res.actHTML);
+
+    function flushGap(eg, ag) {
+      var pair = Math.min(eg.length, ag.length);
+      for (var k = 0; k < pair; k++) {
+        var r = diffLineChars(eg[k], ag[k]);
+        expOut.push(r.expHTML);
+        actOut.push(r.actHTML);
+      }
+      for (var k1 = pair; k1 < eg.length; k1++) {
+        var le = eg[k1];
+        expOut.push('<mark class="diff-exp-hl">' + (le ? escHTML(le) : '<span class="diff-ws" title="缺失空行">↵</span>') + '</mark>');
+      }
+      for (var k2 = pair; k2 < ag.length; k2++) {
+        var la = ag[k2];
+        actOut.push('<mark class="diff-act-hl">' + (la ? escHTML(la) : '<span class="diff-ws" title="多余空行">↵</span>') + '</mark>');
+      }
     }
+
+    // 先做行级 LCS 对齐，避免中间插入或删除一行导致后续一致行被连锁标红
+    if (n * m <= 20000) {
+      var ldp = new Array(n + 1);
+      for (var r0 = 0; r0 <= n; r0++) ldp[r0] = new Uint16Array(m + 1);
+      for (var i1 = n - 1; i1 >= 0; i1--) {
+        for (var j1 = m - 1; j1 >= 0; j1--) {
+          if (expLines[i1] === actLines[j1]) ldp[i1][j1] = ldp[i1 + 1][j1 + 1] + 1;
+          else ldp[i1][j1] = ldp[i1 + 1][j1] >= ldp[i1][j1 + 1] ? ldp[i1 + 1][j1] : ldp[i1][j1 + 1];
+        }
+      }
+      var i = 0, j = 0;
+      var eg = [], ag = [];
+      while (i < n && j < m) {
+        if (expLines[i] === actLines[j]) {
+          if (eg.length || ag.length) { flushGap(eg, ag); eg = []; ag = []; }
+          expOut.push(escHTML(expLines[i]));
+          actOut.push(escHTML(actLines[j]));
+          i++; j++;
+        } else if (ldp[i + 1][j] >= ldp[i][j + 1]) {
+          eg.push(expLines[i++]);
+        } else {
+          ag.push(actLines[j++]);
+        }
+      }
+      while (i < n) eg.push(expLines[i++]);
+      while (j < m) ag.push(actLines[j++]);
+      if (eg.length || ag.length) flushGap(eg, ag);
+    } else {
+      flushGap(expLines, actLines);
+    }
+
     return {
       expHTML: expRaw ? expOut.join('\n') : '（未设置）',
       actHTML: actRaw ? actOut.join('\n') : '（无输出）'
