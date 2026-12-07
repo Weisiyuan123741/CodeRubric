@@ -1,5 +1,5 @@
 /* ==========================================================================
-   码尺 CodeRubric · 前端应用
+   码尺 CodeRubric · 前端应用（液态玻璃 · 顶部导航产品版）
    路由：#/{role}/{module}/...
    角色：student / teacher / admin
    ========================================================================== */
@@ -7,9 +7,551 @@
 (function () {
   'use strict';
 
+  // 优先经由 js/api.js 适配层访问数据，后续切换真实后端时调用方无需改动
+  var Store = window.Api || window.Store;
+
   var app = document.getElementById('app');
   var modalRoot = document.getElementById('modal-root');
   var toastRoot = document.getElementById('toast-root');
+  var svgUid = 0;
+
+  // 在途判题登记表与当前答题页挂载令牌（防止慢判题切页串题、重进重复提交覆盖成绩）
+  var pendingSubmits = {};
+  var pendingEpoch = 0;
+  var workMountSeq = 0;
+  var activeWorkMount = null;
+
+  function clearPendingSubmits() {
+    pendingEpoch++;
+    pendingSubmits = {};
+  }
+
+  var CHEVRON_SVG = '<svg class="dropdown-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>';
+
+  /* ================================================================
+     十大现代前端高级交互引擎
+     自定义光标 / 液态聚光灯 / 3D 倾斜卡片 / 磁吸按钮 / 滚动渐显 /
+     导航吸顶与进度条 / 平滑滚动 / 回到顶部进度环 / 下拉菜单 / 悬停反馈
+     ================================================================ */
+  var fxState = {
+    initialized: false,
+    cursorEnabled: true,
+    isFinePointer: false,
+    reduceMotion: false,
+    mx: -200,
+    my: -200,
+    rx: -200,
+    ry: -200,
+    cursorVisible: false,
+    observer: null,
+    scrollTicking: false
+  };
+
+  function initGlobalFX() {
+    if (fxState.initialized) return;
+    fxState.initialized = true;
+
+    fxState.isFinePointer = !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+    fxState.reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+    initCustomCursor();
+
+    window.addEventListener('scroll', scheduleScrollUI, { passive: true });
+    window.addEventListener('resize', scheduleScrollUI, { passive: true });
+
+    var backBtn = document.getElementById('back-to-top');
+    if (backBtn) {
+      backBtn.onclick = function () {
+        window.scrollTo({ top: 0, behavior: fxState.reduceMotion ? 'auto' : 'smooth' });
+      };
+      bindMagnetic(backBtn);
+      if (window.LiquidGlass) {
+        LiquidGlass.attach(backBtn, {
+          radius: 'pill',
+          refraction: 0.82,
+          magnification: 1.08,
+          thickness: 14,
+          curvature: 1.9,
+          blur: 6,
+          opacity: 0.84,
+          specular: 0.90,
+          dispersion: 0.24
+        });
+      }
+    }
+
+    document.addEventListener('click', function (e) {
+      document.querySelectorAll('.dropdown.is-open').forEach(function (dd) {
+        if (!dd.contains(e.target)) dd.classList.remove('is-open');
+      });
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeAllDropdowns();
+    });
+
+    updateScrollUI();
+  }
+
+  function closeAllDropdowns() {
+    document.querySelectorAll('.dropdown.is-open').forEach(function (dd) {
+      dd.classList.remove('is-open');
+    });
+  }
+
+  function setCustomCursorEnabled(enabled) {
+    fxState.cursorEnabled = !!enabled;
+    var active = fxState.cursorEnabled && fxState.isFinePointer && !fxState.reduceMotion;
+    document.body.classList.toggle('fx-cursor-on', active);
+    if (!active) {
+      var ring = document.getElementById('cursor-ring');
+      var dot = document.getElementById('cursor-dot');
+      if (ring) ring.classList.remove('is-visible');
+      if (dot) dot.classList.remove('is-visible');
+    }
+  }
+
+  function initCustomCursor() {
+    var ring = document.getElementById('cursor-ring');
+    var dot = document.getElementById('cursor-dot');
+    if (!ring || !dot) return;
+
+    setCustomCursorEnabled(true);
+    if (!fxState.isFinePointer || fxState.reduceMotion) return;
+
+    var interactiveSel = 'button, a, .topnav-link, .dropdown-trigger, .dropdown-item, .chip, .chat-chip, .work-card, .preview-card, .stat, .x, input[type="checkbox"]';
+    var textSel = 'input:not([type="checkbox"]):not([type="button"]):not([type="submit"]), textarea, select, pre, code';
+    var darkSel = '.editor, .btn-primary, .chat-trigger';
+
+    document.addEventListener('mousemove', function (e) {
+      if (!fxState.cursorEnabled) return;
+      fxState.mx = e.clientX;
+      fxState.my = e.clientY;
+      if (!fxState.cursorVisible) {
+        fxState.rx = fxState.mx;
+        fxState.ry = fxState.my;
+        fxState.cursorVisible = true;
+        ring.classList.add('is-visible');
+        dot.classList.add('is-visible');
+      }
+      dot.style.transform = 'translate3d(' + fxState.mx + 'px,' + fxState.my + 'px,0)';
+
+      var target = e.target;
+      var overText = target && target.closest ? !!target.closest(textSel) : false;
+      var overHover = !overText && target && target.closest ? !!target.closest(interactiveSel) : false;
+      var overDark = target && target.closest ? !!target.closest(darkSel) : false;
+
+      ring.classList.toggle('is-hidden', overText);
+      dot.classList.toggle('is-hidden', overText);
+      ring.classList.toggle('is-hover', overHover);
+      dot.classList.toggle('is-hover', overHover);
+      ring.classList.toggle('is-dark', overDark);
+      dot.classList.toggle('is-dark', overDark);
+    }, { passive: true });
+
+    document.addEventListener('mousedown', function () {
+      if (!fxState.cursorEnabled) return;
+      ring.classList.add('is-down');
+    });
+    document.addEventListener('mouseup', function () {
+      ring.classList.remove('is-down');
+    });
+    document.addEventListener('mouseleave', function () {
+      fxState.cursorVisible = false;
+      ring.classList.remove('is-visible');
+      dot.classList.remove('is-visible');
+    });
+
+    function tick() {
+      if (fxState.cursorEnabled && fxState.cursorVisible) {
+        fxState.rx += (fxState.mx - fxState.rx) * 0.16;
+        fxState.ry += (fxState.my - fxState.ry) * 0.16;
+        ring.style.transform = 'translate3d(' + fxState.rx.toFixed(1) + 'px,' + fxState.ry.toFixed(1) + 'px,0)';
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  function scheduleScrollUI() {
+    if (fxState.scrollTicking) return;
+    fxState.scrollTicking = true;
+    requestAnimationFrame(function () {
+      fxState.scrollTicking = false;
+      updateScrollUI();
+    });
+  }
+
+  function updateScrollUI() {
+    var scrollY = window.scrollY || window.pageYOffset || 0;
+    var docH = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    var ratio = Math.min(1, Math.max(0, scrollY / docH));
+
+    var topbarWrap = app.querySelector('.topbar-wrap');
+    var topbar = app.querySelector('.topbar');
+    var isScrolled = scrollY > 8;
+    if (topbarWrap) topbarWrap.classList.toggle('is-scrolled', isScrolled);
+    if (topbar) {
+      topbar.classList.toggle('is-scrolled', isScrolled);
+      var bar = topbar.querySelector('#scroll-progress');
+      if (bar) bar.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
+    }
+
+    var backBtn = document.getElementById('back-to-top');
+    if (backBtn) {
+      backBtn.classList.toggle('show', scrollY > 150);
+      var fill = backBtn.querySelector('.ring-fill');
+      if (fill) {
+        var circ = 128.8;
+        fill.style.strokeDashoffset = (circ * (1 - ratio)).toFixed(2);
+      }
+    }
+  }
+
+  function bindSpotlight(el) {
+    if (!el || el.dataset.fxSpot) return;
+    el.dataset.fxSpot = '1';
+    el.addEventListener('mousemove', function (e) {
+      var rect = el.getBoundingClientRect();
+      el.style.setProperty('--mx', (e.clientX - rect.left) + 'px');
+      el.style.setProperty('--my', (e.clientY - rect.top) + 'px');
+    }, { passive: true });
+    el.addEventListener('mouseleave', function () {
+      el.style.setProperty('--mx', '-400px');
+      el.style.setProperty('--my', '-400px');
+    });
+  }
+
+  function bindTilt(el) {
+    if (!el || el.dataset.fxTilt || fxState.reduceMotion || !fxState.isFinePointer) return;
+    el.dataset.fxTilt = '1';
+    var maxTilt = 6.5;
+    el.addEventListener('mouseenter', function () {
+      el.classList.add('is-tilting');
+    });
+    el.addEventListener('mousemove', function (e) {
+      var rect = el.getBoundingClientRect();
+      var px = (e.clientX - rect.left) / rect.width;
+      var py = (e.clientY - rect.top) / rect.height;
+      var rx = (0.5 - py) * maxTilt * 2;
+      var ry = (px - 0.5) * maxTilt * 2;
+      el.style.transform = 'perspective(900px) rotateX(' + rx.toFixed(2) + 'deg) rotateY(' + ry.toFixed(2) + 'deg) translateY(-4px)';
+    }, { passive: true });
+    el.addEventListener('mouseleave', function () {
+      el.classList.remove('is-tilting');
+      el.style.transform = '';
+    });
+  }
+
+  function bindMagnetic(el) {
+    if (!el || el.dataset.fxMag || fxState.reduceMotion || !fxState.isFinePointer) return;
+    el.dataset.fxMag = '1';
+    var strength = 8;
+    el.addEventListener('mouseenter', function () {
+      if (el.disabled) return;
+      el.classList.add('is-magnetizing');
+    });
+    el.addEventListener('mousemove', function (e) {
+      if (el.disabled) return;
+      var rect = el.getBoundingClientRect();
+      var dx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+      var dy = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+      el.style.transform = 'translate3d(' + (dx * strength).toFixed(1) + 'px,' + (dy * strength).toFixed(1) + 'px,0)';
+    }, { passive: true });
+    el.addEventListener('mouseleave', function () {
+      el.classList.remove('is-magnetizing');
+      el.style.transform = '';
+    });
+  }
+
+  function bindReveal(root) {
+    var nodes = root.querySelectorAll('.reveal:not(.is-visible)');
+    if (!nodes.length) return;
+
+    if (fxState.reduceMotion || !window.IntersectionObserver) {
+      nodes.forEach(function (n) { n.classList.add('is-visible'); });
+      return;
+    }
+
+    if (fxState.observer) fxState.observer.disconnect();
+    fxState.observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          fxState.observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.05, rootMargin: '0px 0px -12px 0px' });
+
+    nodes.forEach(function (n, idx) {
+      n.style.transitionDelay = Math.min(idx * 50, 240) + 'ms';
+      fxState.observer.observe(n);
+    });
+  }
+
+  function refreshFX(root) {
+    var scope = root || app;
+    if (window.LiquidGlass) {
+      LiquidGlass.cleanupDetached();
+
+      // 1. 悬浮顶部导航栏同级高透明玻璃底层（圆角自动跟随响应式 CSS，避免窄屏切边）
+      var topbarBg = scope.querySelector('#topbar-glass-bg');
+      if (topbarBg) {
+        LiquidGlass.attach(topbarBg, {
+          radius: 'auto',
+          refraction: 0.96,
+          magnification: 1.07,
+          thickness: 20,
+          curvature: 1.95,
+          blur: 0.25,
+          opacity: 0.06,
+          specular: 0.90,
+          dispersion: 0.36,
+          interactive: false
+        });
+      }
+
+      // 2. 指标卡 / 作业卡 / 登录预览卡：对齐验收台高透明水滴透镜参数（opacity 0.08 + 明显折射与微色散）
+      scope.querySelectorAll('.stat, .work-card, .preview-card').forEach(function (el) {
+        LiquidGlass.attach(el, {
+          radius: 24,
+          refraction: 1.02,
+          magnification: 1.08,
+          thickness: 24,
+          curvature: 1.9,
+          blur: 0.25,
+          opacity: 0.08,
+          specular: 0.90,
+          dispersion: 0.42
+        });
+      });
+
+      // 3. 主内容玻璃卡片（时间线 / 五维雷达 / 表格 / 表单 / 登录卡）：高透明清澈折射玻璃
+      scope.querySelectorAll('.card, .login-card').forEach(function (el) {
+        LiquidGlass.attach(el, {
+          radius: 26,
+          refraction: 0.98,
+          magnification: 1.04,
+          thickness: 26,
+          curvature: 1.9,
+          blur: 0.35,
+          opacity: 0.09,
+          specular: 0.88,
+          dispersion: 0.38,
+          interactive: true
+        });
+      });
+
+      // 4. 编辑器顶栏内嵌 AI 助教按钮：深空晶蓝液态玻璃药丸
+      scope.querySelectorAll('.chat-trigger').forEach(function (btn) {
+        LiquidGlass.attach(btn, {
+          radius: 'pill',
+          refraction: 0.72,
+          magnification: 1.06,
+          thickness: 10,
+          curvature: 2.0,
+          blur: 0,
+          opacity: 0.16,
+          specular: 0.88,
+          dispersion: 0.24
+        });
+      });
+
+      // 5. 下拉菜单：兼具真实边缘折射与清晰对比度
+      scope.querySelectorAll('.dropdown-menu').forEach(function (menu) {
+        LiquidGlass.attach(menu, {
+          radius: 18,
+          refraction: 0.68,
+          magnification: 1.04,
+          thickness: 18,
+          curvature: 1.75,
+          blur: 3.4,
+          opacity: 0.68,
+          specular: 0.76,
+          dispersion: 0.24,
+          interactive: false
+        });
+      });
+    }
+
+    scope.querySelectorAll('.stat, .work-card, .preview-card').forEach(function (el) {
+      el.classList.add('tilt-card');
+      bindTilt(el);
+    });
+    scope.querySelectorAll('.btn-primary, .chat-trigger, .magnetic').forEach(function (el) {
+      el.classList.add('magnetic');
+      bindMagnetic(el);
+    });
+    scope.querySelectorAll('.stat, .card, .work-card, .preview-card, .tl-item').forEach(function (el) {
+      el.classList.add('reveal');
+    });
+    bindReveal(scope);
+    updateScrollUI();
+  }
+
+  /* ================================================================
+     原生 SVG 数据可视化：五维能力雷达图 & 环形分数仪表盘
+     ================================================================ */
+  function radarSVG(list, compact) {
+    svgUid++;
+    var gid = 'radarGrad' + svgUid;
+    var size = compact ? 240 : 300;
+    var cx = size / 2;
+    var cy = size / 2 + 4;
+    var rMax = compact ? 74 : 96;
+    var count = list.length || 5;
+    var rings = [0.25, 0.5, 0.75, 1];
+
+    function pt(i, ratio) {
+      var ang = -Math.PI / 2 + (Math.PI * 2 * i / count);
+      return {
+        x: cx + Math.cos(ang) * rMax * ratio,
+        y: cy + Math.sin(ang) * rMax * ratio
+      };
+    }
+
+    var gridHTML = rings.map(function (ratio) {
+      var pts = [];
+      for (var i = 0; i < count; i++) {
+        var p = pt(i, ratio);
+        pts.push(p.x.toFixed(1) + ',' + p.y.toFixed(1));
+      }
+      return '<polygon points="' + pts.join(' ') + '" fill="' + (ratio === 1 ? 'rgba(255,255,255,0.28)' : 'none')
+        + '" stroke="rgba(37,99,235,' + (ratio === 1 ? '0.24' : '0.14') + ')" stroke-width="1"/>';
+    }).join('');
+
+    var axisHTML = '';
+    var dataPts = [];
+    var dotsHTML = '';
+    var labelsHTML = '';
+
+    for (var i = 0; i < count; i++) {
+      var item = list[i];
+      var val = Math.max(0, Math.min(100, Number(item.value || 0)));
+      var outer = pt(i, 1);
+      axisHTML += '<line x1="' + cx + '" y1="' + cy + '" x2="' + outer.x.toFixed(1) + '" y2="' + outer.y.toFixed(1)
+        + '" stroke="rgba(37,99,235,0.16)" stroke-width="1"/>';
+
+      var dp = pt(i, Math.max(0.08, val / 100));
+      dataPts.push(dp.x.toFixed(1) + ',' + dp.y.toFixed(1));
+      dotsHTML += '<circle cx="' + dp.x.toFixed(1) + '" cy="' + dp.y.toFixed(1)
+        + '" r="4.6" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.4"/>';
+
+      var lp = pt(i, compact ? 1.28 : 1.25);
+      var anchor = Math.abs(lp.x - cx) < 12 ? 'middle' : (lp.x > cx ? 'start' : 'end');
+      var dy = lp.y < cy - rMax * 0.6 ? -4 : (lp.y > cy + rMax * 0.6 ? 12 : 4);
+      labelsHTML += '<text x="' + lp.x.toFixed(1) + '" y="' + (lp.y + dy).toFixed(1) + '" text-anchor="' + anchor + '">'
+        + esc(item.label) + '</text>';
+      if (!compact) {
+        labelsHTML += '<text class="radar-score-txt" x="' + lp.x.toFixed(1) + '" y="' + (lp.y + dy + 15).toFixed(1) + '" text-anchor="' + anchor + '">'
+          + val + '分</text>';
+      }
+    }
+
+    return '<div class="radar-wrap">'
+      + '<svg class="radar-svg" viewBox="0 0 ' + size + ' ' + size + '" aria-label="五维能力雷达图">'
+      + '<defs><linearGradient id="' + gid + '" x1="0%" y1="0%" x2="100%" y2="100%">'
+      + '<stop offset="0%" stop-color="#0071E3" stop-opacity="0.22"/>'
+      + '<stop offset="100%" stop-color="#0F172A" stop-opacity="0.10"/>'
+      + '</linearGradient></defs>'
+      + gridHTML + axisHTML
+      + '<polygon class="radar-poly" points="' + dataPts.join(' ') + '" fill="url(#' + gid + ')" stroke="#0071E3" stroke-width="2.2" stroke-linejoin="round"/>'
+      + dotsHTML + labelsHTML
+      + '</svg></div>';
+  }
+
+  function scoreGaugeSVG(score, max) {
+    svgUid++;
+    var gid = 'scoreGrad' + svgUid;
+    var s = Number(score || 0);
+    var m = Number(max || 100) || 100;
+    var pct = Math.max(0, Math.min(1, s / m));
+    var pass = s >= m;
+    var low = s < 60;
+    var r = 50;
+    var circ = 2 * Math.PI * r;
+    var offset = circ * (1 - pct);
+    var c1 = pass ? '#15803D' : low ? '#BE123C' : '#0071E3';
+    var c2 = pass ? '#16A34A' : low ? '#E11D48' : '#005FCC';
+
+    return '<div class="score-gauge">'
+      + '<svg viewBox="0 0 120 120" aria-hidden="true">'
+      + '<defs><linearGradient id="' + gid + '" x1="0%" y1="0%" x2="100%" y2="100%">'
+      + '<stop offset="0%" stop-color="' + c1 + '"/><stop offset="100%" stop-color="' + c2 + '"/>'
+      + '</linearGradient></defs>'
+      + '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="rgba(15,23,42,0.10)" stroke-width="10"/>'
+      + '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="url(#' + gid + ')" stroke-width="10" stroke-linecap="round"'
+      + ' stroke-dasharray="' + circ.toFixed(1) + '" stroke-dashoffset="' + offset.toFixed(1) + '"/>'
+      + '</svg>'
+      + '<div class="score-gauge-center">'
+      + '<span class="score-gauge-num ' + (pass ? 'pass' : low ? 'fail' : '') + '">' + s + '</span>'
+      + '<span class="score-gauge-max">/ ' + m + '</span>'
+      + '</div></div>';
+  }
+
+  function statCardHTML(label, valueHTML, iconKey, isAccent) {
+    return '<div class="stat' + (isAccent ? ' accent' : '') + '">'
+      + '<div class="stat-top"><span class="k">' + esc(label) + '</span>'
+      + '<span class="stat-ic">' + (ICONS[iconKey] || '') + '</span></div>'
+      + '<div class="v">' + valueHTML + '</div>'
+      + '</div>';
+  }
+
+  function pageHeadHTML(eyebrow, title, desc, actionsHTML) {
+    return '<div class="page-head">'
+      + '  <div>'
+      + '    <div class="page-eyebrow">' + esc(eyebrow) + '</div>'
+      + '    <h2>' + esc(title) + '</h2>'
+      + (desc ? '    <p>' + esc(desc) + '</p>' : '')
+      + '  </div>'
+      + (actionsHTML ? '  <div class="actions">' + actionsHTML + '</div>' : '')
+      + '</div>';
+  }
+
+  /* ================================================================
+     下拉菜单构建器
+     ================================================================ */
+  function dropdownHTML(opts) {
+    var align = opts.align === 'right' ? ' align-right' : '';
+    var itemsHTML = opts.items.map(function (it) {
+      if (it.divider) return '<div class="dropdown-divider"></div>';
+      var cls = 'dropdown-item' + (it.selected ? ' is-selected' : '') + (it.danger ? ' is-danger' : '');
+      var right = it.badge ? '<span class="dropdown-badge">' + esc(it.badge) + '</span>'
+        : it.selected ? '<span class="check">&#10003;</span>' : '';
+      return '<button type="button" class="' + cls + '" data-dd-val="' + esc(it.value) + '">'
+        + '<span>' + esc(it.label) + '</span>' + right + '</button>';
+    }).join('');
+
+    return '<div class="dropdown' + align + '" id="' + esc(opts.id) + '">'
+      + '<button type="button" class="dropdown-trigger ' + esc(opts.triggerClass || '') + '" data-dd-trigger>'
+      + '<span data-dd-label>' + opts.triggerHTML + '</span>'
+      + CHEVRON_SVG
+      + '</button>'
+      + '<div class="dropdown-menu">'
+      + (opts.headerHTML ? '<div class="dropdown-header">' + opts.headerHTML + '</div>' : '')
+      + itemsHTML
+      + '</div></div>';
+  }
+
+  function bindDropdown(container, id, onSelect) {
+    var dd = container.querySelector('#' + id);
+    if (!dd) return null;
+    var trigger = dd.querySelector('[data-dd-trigger]');
+    trigger.onclick = function (e) {
+      e.stopPropagation();
+      var wasOpen = dd.classList.contains('is-open');
+      closeAllDropdowns();
+      if (!wasOpen) dd.classList.add('is-open');
+    };
+    dd.querySelectorAll('[data-dd-val]').forEach(function (btn) {
+      btn.onclick = function (e) {
+        e.stopPropagation();
+        var val = btn.dataset.ddVal;
+        dd.classList.remove('is-open');
+        if (onSelect) onSelect(val, btn, dd);
+      };
+    });
+    return dd;
+  }
 
   /* ================================================================
      通用工具
@@ -29,11 +571,6 @@
       + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   }
 
-  function fmtDate(ts) {
-    var d = new Date(ts);
-    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-  }
-
   function toLocalInput(ts) {
     var d = new Date(ts);
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
@@ -48,10 +585,118 @@
     return Math.floor(diff / 86400000) + ' 天前';
   }
 
+  function fmtClock(ts) {
+    var d = new Date(ts || Date.now());
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  /* 草稿与上次语言偏好（C2：localStorage 安全读写，带内存兜底） */
+  var memPref = {};
+  function prefRead(key) {
+    try {
+      var raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return memPref[key] || null;
+    }
+  }
+  function prefWrite(key, val) {
+    memPref[key] = val;
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+  }
+  function prefRemove(key) {
+    delete memPref[key];
+    try { localStorage.removeItem(key); } catch (e) {}
+  }
+
+  function draftKey(userId, assignmentId) {
+    return 'cr_draft_' + userId + '_' + assignmentId;
+  }
+  function loadDraft(userId, assignmentId) {
+    if (Store && Store.drafts) return Store.drafts.load(userId, assignmentId);
+    return prefRead(draftKey(userId, assignmentId));
+  }
+  function saveDraft(userId, assignmentId, data) {
+    if (Store && Store.drafts) return Store.drafts.save(userId, assignmentId, data);
+    var payload = {
+      code: data.code || '',
+      language: data.language || 'c',
+      savedAt: Date.now()
+    };
+    prefWrite(draftKey(userId, assignmentId), payload);
+    return payload;
+  }
+  function clearDraft(userId, assignmentId) {
+    if (Store && Store.drafts) { Store.drafts.clear(userId, assignmentId); return; }
+    prefRemove(draftKey(userId, assignmentId));
+  }
+  function getLastLang(userId) {
+    if (Store && Store.prefs) return Store.prefs.getLastLang(userId);
+    var v = prefRead('cr_last_lang_' + userId);
+    return (v === 'c' || v === 'cpp' || v === 'java' || v === 'python') ? v : '';
+  }
+  function setLastLang(userId, lang) {
+    if (Store && Store.prefs) { Store.prefs.setLastLang(userId, lang); return; }
+    if (lang === 'c' || lang === 'cpp' || lang === 'java' || lang === 'python') {
+      prefWrite('cr_last_lang_' + userId, lang);
+    }
+  }
+  function clearAllLocalPrefs() {
+    if (Store && Store.drafts && Store.drafts.clearAll) Store.drafts.clearAll();
+    if (Store && Store.prefs && Store.prefs.clearAll) Store.prefs.clearAll();
+    Object.keys(memPref).forEach(function (k) {
+      if (k.indexOf('cr_draft_') === 0 || k.indexOf('cr_last_lang_') === 0) delete memPref[k];
+    });
+    try {
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (k && (k.indexOf('cr_draft_') === 0 || k.indexOf('cr_last_lang_') === 0)) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch (e) {}
+  }
+
   function fmtDuration(sec) {
     if (!sec) return '—';
     var m = Math.floor(sec / 60), s = sec % 60;
     return m + ' 分 ' + pad(s) + ' 秒';
+  }
+
+  function csvCell(v) {
+    if (v == null) return '';
+    if (typeof v === 'number' && isFinite(v)) return String(v);
+    var s = String(v);
+    // 防止电子表格把以 = + - @ 或前导制表/回车开头的可编辑文本解析为公式
+    if (/^[\t\r]/.test(s) || /^[\t\r\n ]*[=+\-@]/.test(s)) {
+      s = "'" + s;
+    }
+    if (/[",\r\n]/.test(s) || s.charAt(0) === "'") {
+      return '"' + s.replace(/"/g, '""') + '"';
+    }
+    return s;
+  }
+
+  function csvDateTag() {
+    var d = new Date();
+    return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes());
+  }
+
+  function downloadCSV(filename, headers, rows) {
+    var lines = [headers.map(csvCell).join(',')];
+    rows.forEach(function (r) {
+      lines.push(r.map(csvCell).join(','));
+    });
+    var csv = '\uFEFF' + lines.join('\r\n');
+    var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
   function toast(msg, type) {
@@ -61,7 +706,7 @@
     toastRoot.appendChild(el);
     setTimeout(function () {
       el.style.opacity = '0';
-      el.style.transform = 'translateX(12px)';
+      el.style.transform = 'translateX(16px)';
       el.style.transition = 'all .25s';
       setTimeout(function () { el.remove(); }, 260);
     }, 2600);
@@ -77,7 +722,26 @@
       + (opts.footer ? '<div class="modal-foot">' + opts.footer + '</div>' : '')
       + '</div>';
     modalRoot.appendChild(mask);
-    function close() { mask.remove(); document.removeEventListener('keydown', onKey); }
+    var modalEl = mask.querySelector('.modal');
+    if (window.LiquidGlass && modalEl) {
+      LiquidGlass.attach(modalEl, {
+        radius: 24,
+        refraction: 0.55,
+        magnification: 1.03,
+        thickness: 20,
+        curvature: 1.7,
+        blur: 4.5,
+        opacity: 0.80,
+        specular: 0.72,
+        dispersion: 0.18,
+        interactive: false
+      });
+    }
+    function close() {
+      if (window.LiquidGlass && modalEl) LiquidGlass.destroy(modalEl);
+      mask.remove();
+      document.removeEventListener('keydown', onKey);
+    }
     function onKey(e) { if (e.key === 'Escape') close(); }
     document.addEventListener('keydown', onKey);
     mask.addEventListener('click', function (e) {
@@ -90,7 +754,7 @@
     return new Promise(function (resolve) {
       var m = openModal({
         title: '操作确认',
-        body: '<p style="font-size:14px;line-height:1.8">' + esc(text) + '</p>',
+        body: '<p style="font-size:15px;line-height:1.8">' + esc(text) + '</p>',
         footer: '<button class="btn btn-ghost" data-no>取消</button>'
               + '<button class="btn btn-danger" data-yes>' + esc(okText || '确认') + '</button>'
       });
@@ -126,16 +790,17 @@
      导航配置
      ================================================================ */
   var ICONS = {
-    edit: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M11.3 2.3l2.4 2.4-8 8H3.3v-2.4l8-8z"/><path d="M9.7 3.9l2.4 2.4"/></svg>',
-    clock: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 4.6V8l2.4 1.6"/></svg>',
-    list: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 4h8M5 8h8M5 12h8M2.6 4h.01M2.6 8h.01M2.6 12h.01"/></svg>',
-    file: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 2.5H4.5v11h7v-8L9 2.5z"/><path d="M9 2.5v3h2.5"/></svg>',
-    star: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2l1.8 3.7 4 .5-2.9 2.8.8 4-3.7-2-3.7 2 .8-4L2.2 6.4l4-.5L8 2.2z"/></svg>',
-    users: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="6" r="2.4"/><path d="M1.8 13.2c.5-2.2 2.2-3.4 4.2-3.4s3.7 1.2 4.2 3.4"/><path d="M11 4.2a2 2 0 010 3.8M12.2 13.2c-.2-.9-.6-1.6-1.1-2.2"/></svg>',
-    lock: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.2" y="7" width="9.6" height="6.4" rx="1.4"/><path d="M5.4 7V5.2a2.6 2.6 0 015.2 0V7"/></svg>',
-    gear: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1"/></svg>',
-    chart: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 13.5h11"/><rect x="3.6" y="8" width="2.2" height="5.5"/><rect x="7" y="5" width="2.2" height="8.5"/><rect x="10.4" y="9.5" width="2.2" height="4"/></svg>',
-    route: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.6 4h4.2a2.2 2.2 0 010 4.4H6.2a2.2 2.2 0 000 4.4h4.2"/></svg>'
+    edit: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M11.3 2.3l2.4 2.4-8 8H3.3v-2.4l8-8z"/><path d="M9.7 3.9l2.4 2.4"/></svg>',
+    clock: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="8" cy="8" r="6"/><path d="M8 4.6V8l2.4 1.6"/></svg>',
+    list: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M5 4h8M5 8h8M5 12h8M2.6 4h.01M2.6 8h.01M2.6 12h.01"/></svg>',
+    file: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M9 2.5H4.5v11h7v-8L9 2.5z"/><path d="M9 2.5v3h2.5"/></svg>',
+    star: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M8 2.2l1.8 3.7 4 .5-2.9 2.8.8 4-3.7-2-3.7 2 .8-4L2.2 6.4l4-.5L8 2.2z"/></svg>',
+    users: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="6" cy="6" r="2.4"/><path d="M1.8 13.2c.5-2.2 2.2-3.4 4.2-3.4s3.7 1.2 4.2 3.4"/><path d="M11 4.2a2 2 0 010 3.8M12.2 13.2c-.2-.9-.6-1.6-1.1-2.2"/></svg>',
+    lock: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><rect x="3.2" y="7" width="9.6" height="6.4" rx="1.4"/><path d="M5.4 7V5.2a2.6 2.6 0 015.2 0V7"/></svg>',
+    gear: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1"/></svg>',
+    chart: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M2.5 13.5h11"/><rect x="3.6" y="8" width="2.2" height="5.5"/><rect x="7" y="5" width="2.2" height="8.5"/><rect x="10.4" y="9.5" width="2.2" height="4"/></svg>',
+    route: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.6 4h4.2a2.2 2.2 0 010 4.4H6.2a2.2 2.2 0 000 4.4h4.2"/></svg>',
+    bolt: '<svg viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M9 1.8L3.4 9.2H8L7 14.2L12.6 6.8H8L9 1.8z"/></svg>'
   };
 
   var NAV = {
@@ -196,127 +861,473 @@
      启动
      ================================================================ */
   function boot() {
-    // 测试/截图用：?as=teacher|student|admin 自动登录
+    initGlobalFX();
     var params = new URLSearchParams(location.search);
     var as = params.get('as');
     if (as && !Store.currentUser()) {
       var map = { teacher: 'teacher1', student: 'student1', admin: 'admin' };
       var pwd = as === 'admin' ? 'admin123' : '123456';
-      if (map[as]) Store.login(map[as], pwd);
+      if (map[as]) {
+        Store.login(map[as], pwd);
+        if (!location.hash) location.hash = '';
+      }
     }
-    window.addEventListener('hashchange', render);
+    window.addEventListener('hashchange', function () {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      render();
+    });
     render();
   }
 
   function render() {
+    // 任何路由切换或重绘前立刻使旧答题页挂载句柄失效，杜绝异步回调误写新页面 DOM
+    activeWorkMount = null;
+    workMountSeq++;
+
     var user = Store.currentUser();
-    if (!user) { renderLogin(); return; }
-    renderShell(user);
+    if (!user) {
+      lastShellKey = '';
+      if (navSliderCtrl) { navSliderCtrl.destroy(); navSliderCtrl = null; }
+      renderLogin();
+      return;
+    }
+    var rebuilt = renderShell(user);
     route(user);
+    refreshFX(rebuilt ? app : app.querySelector('#view'));
   }
 
   /* ================================================================
-     登录页
+     登录页（液态玻璃产品官网风 + 实时 SVG 雷达与环形评分展示卡）
      ================================================================ */
   var loginRole = 'student';
 
   function renderLogin() {
+    var presetMap = {
+      student: { label: '学生演示', user: 'student1', pass: '123456' },
+      teacher: { label: '教师演示', user: 'teacher1', pass: '123456' },
+      admin: { label: '管理员演示', user: 'admin', pass: 'admin123' }
+    };
+    var cur = presetMap[loginRole] || presetMap.student;
+
+    var demoDropdown = dropdownHTML({
+      id: 'demo-role-dd',
+      align: 'right',
+      triggerHTML: esc(cur.label),
+      items: [
+        { value: 'student', label: '学生端 · 张浩', badge: 'student1', selected: loginRole === 'student' },
+        { value: 'teacher', label: '教师端 · 李明远', badge: 'teacher1', selected: loginRole === 'teacher' },
+        { value: 'admin', label: '管理员 · 王建国', badge: 'admin', selected: loginRole === 'admin' }
+      ]
+    });
+
+    var previewDims = [
+      { label: '问题定义', value: 84 },
+      { label: '方案设计', value: 88 },
+      { label: '实现调试', value: 92 },
+      { label: '实验验证', value: 86 },
+      { label: '表达反思', value: 78 }
+    ];
+
     app.innerHTML = ''
       + '<div class="login">'
-      + '  <div class="login-brand">'
+      + '  <header class="login-nav">'
       + '    <div class="brand-mark">'
       + '      <div class="brand-logo">码</div>'
-      + '      <div><div class="brand-name">码尺 CodeRubric</div><div class="brand-sub">SMART GRADING</div></div>'
+      + '      <div class="brand-name">码尺 CodeRubric</div>'
       + '    </div>'
-      + '    <div class="login-hero">'
+      + '    <span class="login-nav-badge">北京城市学院信息学部</span>'
+      + '  </header>'
+      + '  <main class="login-main">'
+      + '    <section class="login-hero">'
+      + '      <div class="page-eyebrow">AI 实践课程实验与过程评价平台</div>'
       + '      <h1>提交即出分<br><span>每一分都有据可查</span></h1>'
-      + '    </div>'
-      + '  </div>'
-      + '  <div class="login-panel">'
-      + '    <div class="login-card">'
-      + '      <h2>登录</h2>'
+      + '      <p>将自动判分、全过程轨迹采集与五维能力雷达融为一体，让编程实验评价更透明、更立体。</p>'
+      + '      <div class="preview-bento">'
+      + '        <div class="preview-card">'
+      + '          <div class="preview-head"><b>五维能力画像</b><span>过程驱动</span></div>'
+      + radarSVG(previewDims, true)
+      + '        </div>'
+      + '        <div class="preview-card preview-stack">'
+      + '          <div class="preview-head"><b>实时自动判分</b><span>18 ms</span></div>'
+      + '          <div style="display:flex;justify-content:center;padding:4px 0">' + scoreGaugeSVG(100, 100) + '</div>'
+      + '          <div class="preview-mini-list">'
+      + '            <div class="preview-mini-row"><span>语法与结构</span><strong>通过</strong></div>'
+      + '            <div class="preview-mini-row"><span>输出逐行比对</span><strong>100%</strong></div>'
+      + '          </div>'
+      + '        </div>'
+      + '      </div>'
+      + '    </section>'
+      + '    <section class="login-card">'
+      + '      <div class="login-card-top">'
+      + '        <h2>登录</h2>'
+      + demoDropdown
+      + '      </div>'
       + '      <form id="login-form" autocomplete="off">'
-      + '        <div class="field"><label>账号</label><input class="input" name="username" placeholder="请输入账号" value="' + (loginRole === 'admin' ? 'admin' : loginRole === 'teacher' ? 'teacher1' : 'student1') + '"></div>'
-      + '        <div class="field"><label>密码</label><input class="input" type="password" name="password" placeholder="请输入密码" value="' + (loginRole === 'admin' ? 'admin123' : '123456') + '"></div>'
-      + '        <button class="btn btn-primary btn-block" type="submit">进入系统</button>'
+      + '        <div class="field"><label>账号</label><input class="input" name="username" placeholder="请输入账号" value="' + esc(cur.user) + '"></div>'
+      + '        <div class="field"><label>密码</label><input class="input" type="password" name="password" placeholder="请输入密码" value="' + esc(cur.pass) + '"></div>'
+      + '        <button class="btn btn-primary btn-block magnetic" type="submit">进入系统 →</button>'
       + '      </form>'
-      + '    </div>'
-      + '  </div>'
+      + '    </section>'
+      + '  </main>'
+      + '  <footer class="login-footer">码尺 CodeRubric · 高校实践类课程智能评分与能力画像平台</footer>'
       + '</div>';
 
-    app.querySelector('#login-form').onsubmit = function (e) {
+    var form = app.querySelector('#login-form');
+    bindDropdown(app, 'demo-role-dd', function (val) {
+      loginRole = val;
+      var p = presetMap[val];
+      if (!p) return;
+      form.username.value = p.user;
+      form.password.value = p.pass;
+      var lbl = app.querySelector('#demo-role-dd [data-dd-label]');
+      if (lbl) lbl.textContent = p.label;
+      app.querySelectorAll('#demo-role-dd .dropdown-item').forEach(function (it) {
+        it.classList.toggle('is-selected', it.dataset.ddVal === val);
+      });
+    });
+
+    form.onsubmit = function (e) {
       e.preventDefault();
       var u = this.username.value, p = this.password.value;
       var res = Store.login(u, p);
       if (!res.ok) { toast(res.msg, 'err'); return; }
       var role = res.user.role;
-      location.hash = '#/'.slice(0, 0) + '#' + (firstAllowedPath(role) || homePath(role));
+      location.hash = '#' + (firstAllowedPath(role) || homePath(role));
       render();
     };
+
+    refreshFX(app);
   }
 
   /* ================================================================
-     框架
+     顶部悬浮液态玻璃导航框架 + 物理弹簧液态玻璃滑块（常驻复用不闪烁）
      ================================================================ */
+  var lastShellKey = '';
+  var navSliderCtrl = null;
+
+  function initNavSlider(topnav) {
+    if (navSliderCtrl) { navSliderCtrl.destroy(); navSliderCtrl = null; }
+    if (!topnav) return null;
+
+    var slider = document.createElement('div');
+    slider.className = 'topnav-slider';
+    slider.id = 'topnav-slider';
+    slider.setAttribute('aria-hidden', 'true');
+    topnav.appendChild(slider);
+
+    if (window.LiquidGlass) {
+      LiquidGlass.attach(slider, {
+        radius: 'pill',
+        refraction: 0.88,
+        magnification: 1.08,
+        thickness: 10,
+        curvature: 2.15,
+        blur: 0,
+        opacity: 0.04,
+        specular: 0.94,
+        dispersion: 0.30,
+        interactive: false
+      });
+    }
+
+    var sx = { val: 4, target: 4, vel: 0, k: 340, d: 26 };
+    var sw = { val: 96, target: 96, vel: 0, k: 340, d: 26 };
+    var sc = { val: 1, target: 1, vel: 0, k: 380, d: 22 };
+    var rafId = null;
+    var lastTime = 0;
+    var ready = false;
+    var scrubbing = false;
+    var moved = false;
+    var suppressClick = false;
+    var downX = 0;
+    var grabOffset = 0;
+    var previewLink = null;
+
+    function step(s, dt) {
+      var a = -s.k * (s.val - s.target) - s.d * s.vel;
+      s.vel += a * dt;
+      s.val += s.vel * dt;
+      if (Math.abs(s.val - s.target) < 0.05 && Math.abs(s.vel) < 0.05) {
+        s.val = s.target;
+        s.vel = 0;
+        return false;
+      }
+      return true;
+    }
+
+    function applySliderStyle() {
+      var stretchX = Math.min(0.06, Math.abs(sx.vel) * 0.00007);
+      var squashY = Math.min(0.025, Math.abs(sx.vel) * 0.00003);
+      var scaleX = sc.val * (1 + stretchX);
+      var scaleY = sc.val * (1 - squashY);
+      slider.style.width = Math.max(44, sw.val).toFixed(1) + 'px';
+      slider.style.transform = 'translate3d(' + sx.val.toFixed(2) + 'px,0,0) scale(' + scaleX.toFixed(4) + ',' + scaleY.toFixed(4) + ')';
+    }
+
+    function ensureLoop() {
+      if (rafId) return;
+      lastTime = performance.now();
+      function frame(now) {
+        var dt = Math.min(0.032, Math.max(0.004, (now - lastTime) / 1000));
+        lastTime = now;
+        var a1 = step(sx, dt);
+        var a2 = step(sw, dt);
+        var a3 = step(sc, dt);
+        applySliderStyle();
+        if (a1 || a2 || a3) {
+          rafId = requestAnimationFrame(frame);
+        } else {
+          rafId = null;
+        }
+      }
+      rafId = requestAnimationFrame(frame);
+    }
+
+    function moveTo(linkEl, immediate) {
+      if (!linkEl) return;
+      var targetX = linkEl.offsetLeft;
+      var targetW = linkEl.offsetWidth;
+      if (targetW < 10) return;
+
+      sx.target = targetX;
+      sw.target = targetW;
+      if (immediate || !ready) {
+        sx.val = targetX; sx.vel = 0;
+        sw.val = targetW; sw.vel = 0;
+        sc.val = 1; sc.target = 1; sc.vel = 0;
+        applySliderStyle();
+        ready = true;
+        slider.classList.add('is-ready');
+        if (window.LiquidGlass && slider.__lgInstance) {
+          requestAnimationFrame(function () {
+            if (slider.__lgInstance) slider.__lgInstance.rebuild(true);
+          });
+        }
+      } else {
+        ensureLoop();
+      }
+    }
+
+    function findLinkAtCenter(centerX) {
+      var links = topnav.querySelectorAll('.topnav-link');
+      var best = null;
+      var bestDist = Infinity;
+      links.forEach(function (lk) {
+        var mid = lk.offsetLeft + lk.offsetWidth * 0.5;
+        var dist = Math.abs(centerX - mid);
+        if (dist < bestDist) { bestDist = dist; best = lk; }
+      });
+      return best;
+    }
+
+    // 悬停高光随鼠标在滑块区域流动
+    function onNavHover(e) {
+      var sheen = slider.querySelector('.lg-sheen-layer');
+      if (!sheen) return;
+      var rect = slider.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      var hx = ((e.clientX - rect.left) / rect.width) * 100;
+      var hy = ((e.clientY - rect.top) / rect.height) * 100;
+      sheen.style.setProperty('--lg-hx', Math.max(0, Math.min(100, hx)).toFixed(1) + '%');
+      sheen.style.setProperty('--lg-hy', Math.max(0, Math.min(100, hy)).toFixed(1) + '%');
+      slider.classList.add('lg-hover');
+    }
+    function onNavLeave() {
+      slider.classList.remove('lg-hover');
+    }
+
+    // 按住并拖动液态玻璃滑块：实时折射沿途图标与文字，松手弹簧吸附并切换页面
+    function onMouseDown(e) {
+      if (e.button !== 0) return;
+      var rect = topnav.getBoundingClientRect();
+      var localX = e.clientX - rect.left;
+      downX = e.clientX;
+      moved = false;
+      scrubbing = true;
+      if (localX >= sx.val && localX <= sx.val + sw.val) {
+        grabOffset = localX - sx.val;
+      } else {
+        grabOffset = sw.val * 0.5;
+      }
+    }
+
+    function onMouseMove(e) {
+      if (!scrubbing) return;
+      if (!moved && Math.abs(e.clientX - downX) > 5) {
+        moved = true;
+        topnav.classList.add('is-scrubbing');
+        slider.classList.add('is-active-drag');
+        sc.target = 1.08;
+      }
+      if (!moved) return;
+      var rect = topnav.getBoundingClientRect();
+      var pad = 4;
+      var maxX = Math.max(pad, topnav.clientWidth - sw.val - pad);
+      var desiredX = Math.max(pad, Math.min(maxX, (e.clientX - rect.left) - grabOffset));
+      sx.target = desiredX;
+      var hovered = findLinkAtCenter(desiredX + sw.val * 0.5);
+      if (hovered) {
+        previewLink = hovered;
+        sw.target = hovered.offsetWidth;
+        topnav.querySelectorAll('.topnav-link').forEach(function (lk) {
+          lk.classList.toggle('active', lk === hovered);
+        });
+      }
+      ensureLoop();
+    }
+
+    function onMouseUp() {
+      if (!scrubbing) return;
+      scrubbing = false;
+      topnav.classList.remove('is-scrubbing');
+      slider.classList.remove('is-active-drag');
+      sc.target = 1.0;
+      if (moved) {
+        suppressClick = true;
+        setTimeout(function () { suppressClick = false; }, 60);
+        if (previewLink) {
+          moveTo(previewLink, false);
+          if (location.hash !== '#' + previewLink.dataset.path) {
+            location.hash = '#' + previewLink.dataset.path;
+          }
+        }
+        previewLink = null;
+      }
+      ensureLoop();
+    }
+
+    function onResize() {
+      var active = topnav.querySelector('.topnav-link.active');
+      if (active) moveTo(active, true);
+    }
+
+    topnav.addEventListener('mousemove', onNavHover, { passive: true });
+    topnav.addEventListener('mouseleave', onNavLeave);
+    topnav.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('resize', onResize, { passive: true });
+
+    return {
+      moveTo: moveTo,
+      shouldSuppressClick: function () { return suppressClick; },
+      destroy: function () {
+        if (rafId) cancelAnimationFrame(rafId);
+        topnav.removeEventListener('mousemove', onNavHover);
+        topnav.removeEventListener('mouseleave', onNavLeave);
+        topnav.removeEventListener('mousedown', onMouseDown);
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+        window.removeEventListener('resize', onResize);
+        if (window.LiquidGlass) LiquidGlass.destroy(slider);
+      }
+    };
+  }
+
   function renderShell(user) {
     var nav = NAV[user.role] || [];
-    var navHTML = nav.map(function (group) {
-      var items = group.items.filter(function (it) { return Store.can(user.role, it.id); });
-      if (!items.length) return '';
-      return '<div class="nav-group">'
-        + '<div class="nav-title">' + esc(group.group) + '</div>'
-        + items.map(function (it) {
-            return '<div class="nav-item" data-path="' + it.path + '" data-module="' + it.id + '">'
-              + '<span class="ic">' + (ICONS[it.icon] || '') + '</span>'
-              + '<span>' + esc(it.label) + '</span></div>';
-          }).join('')
-        + '</div>';
+    var allItems = [];
+    nav.forEach(function (group) {
+      group.items.forEach(function (it) {
+        if (Store.can(user.role, it.id)) allItems.push(it);
+      });
+    });
+
+    var shellKey = user.id + '|' + allItems.map(function (i) { return i.id; }).join(',');
+    if (shellKey === lastShellKey && app.querySelector('.topbar') && app.querySelector('#view')) {
+      return false;
+    }
+    lastShellKey = shellKey;
+
+    var navHTML = allItems.map(function (it) {
+      return '<button type="button" class="topnav-link" data-path="' + it.path + '" data-module="' + it.id + '">'
+        + '<span class="ic">' + (ICONS[it.icon] || '') + '</span>'
+        + '<span>' + esc(it.label) + '</span></button>';
     }).join('');
 
+    var subInfo = user.title || (user.role === 'student' ? user.className : ROLE_LABEL[user.role]);
+    var userMenuHTML = dropdownHTML({
+      id: 'user-menu-dd',
+      align: 'right',
+      triggerClass: 'user-trigger',
+      triggerHTML: '<span class="row" style="gap:9px">'
+        + '<span class="avatar">' + esc(user.name.slice(0, 1)) + '</span>'
+        + '<span class="who"><strong>' + esc(user.name) + '</strong><span>' + esc(subInfo) + '</span></span>'
+        + '</span>',
+      headerHTML: '<strong>' + esc(user.name) + '</strong><span>' + esc(ROLE_LABEL[user.role] + ' · ' + user.username) + '</span>',
+      items: [
+        { value: 'toggle-cursor', label: '自定义光标', badge: fxState.cursorEnabled ? '已开启' : '已关闭' },
+        { divider: true },
+        { value: 'logout', label: '退出登录', danger: true }
+      ]
+    });
+
     app.innerHTML = ''
-      + '<div class="layout">'
-      + '  <aside class="sidebar">'
-      + '    <div class="brand-mark">'
-      + '      <div class="brand-logo">码</div>'
-      + '      <div><div class="brand-name">码尺 CodeRubric</div><div class="brand-sub">' + ROLE_LABEL[user.role] + '</div></div>'
-      + '    </div>'
-      + '    <nav>' + navHTML + '</nav>'
-      + '    <div class="sidebar-foot">v1.0 原型 · 第五届京彩大创参赛作品</div>'
-      + '  </aside>'
-      + '  <div class="main">'
+      + '<div class="app-shell">'
+      + '  <div class="topbar-wrap">'
       + '    <header class="topbar">'
-      + '      <div class="crumb" id="crumb"></div>'
-      + '      <div class="topbar-right">'
-      + '        <div class="who"><strong>' + esc(user.name) + '</strong><span>' + esc(user.title || (user.role === 'student' ? user.className : '')) + '</span></div>'
-      + '        <div class="avatar">' + esc(user.name.slice(0, 1)) + '</div>'
-      + '        <button class="btn btn-ghost btn-sm" id="logout">退出</button>'
-      + '      </div>'
+      + '      <div class="topbar-glass-bg" id="topbar-glass-bg" aria-hidden="true"></div>'
+      + '      <button type="button" class="brand-mark" id="brand-home" aria-label="返回码尺工作台">'
+      + '        <div class="brand-logo">码</div>'
+      + '        <div class="brand-name">码尺</div>'
+      + '        <span class="brand-role-pill">' + ROLE_LABEL[user.role] + '</span>'
+      + '      </button>'
+      + '      <nav class="topnav" id="topnav">' + navHTML + '</nav>'
+      + '      <div class="topbar-right">' + userMenuHTML + '</div>'
+      + '      <div class="scroll-progress" id="scroll-progress"></div>'
       + '    </header>'
-      + '    <main class="content" id="view"></main>'
       + '  </div>'
+      + '  <main class="content" id="view"></main>'
+      + '  <footer class="site-footer">'
+      + '    <span>北京城市学院信息学部 · 码尺 CodeRubric</span>'
+      + '    <span>智能评分 · 过程评价 · 五维能力画像</span>'
+      + '  </footer>'
       + '</div>';
 
-    app.querySelector('#logout').onclick = function () {
-      Store.logout();
-      location.hash = '';
-      render();
-    };
-    app.querySelectorAll('.nav-item').forEach(function (el) {
+    var brandHome = app.querySelector('#brand-home');
+    if (brandHome) {
+      brandHome.onclick = function () {
+        location.hash = '#' + (firstAllowedPath(user.role) || homePath(user.role));
+      };
+    }
+
+    bindDropdown(app, 'user-menu-dd', function (val, btn) {
+      if (val === 'toggle-cursor') {
+        setCustomCursorEnabled(!fxState.cursorEnabled);
+        var badge = btn.querySelector('.dropdown-badge');
+        if (badge) badge.textContent = fxState.cursorEnabled ? '已开启' : '已关闭';
+        toast(fxState.cursorEnabled ? '已开启自定义光标' : '已切换为系统光标');
+      } else if (val === 'logout') {
+        clearPendingSubmits();
+        Store.logout();
+        location.hash = '';
+        render();
+      }
+    });
+
+    navSliderCtrl = initNavSlider(app.querySelector('#topnav'));
+
+    app.querySelectorAll('.topnav-link').forEach(function (el) {
       el.onclick = function () {
+        if (navSliderCtrl && navSliderCtrl.shouldSuppressClick()) return;
+        if (navSliderCtrl) navSliderCtrl.moveTo(el, false);
         location.hash = '#' + el.dataset.path;
       };
     });
+
+    return true;
   }
 
   function setActiveNav(moduleId) {
-    app.querySelectorAll('.nav-item').forEach(function (el) {
-      el.classList.toggle('active', el.dataset.module === moduleId);
+    var activeEl = null;
+    app.querySelectorAll('.topnav-link').forEach(function (el) {
+      var isAct = el.dataset.module === moduleId;
+      el.classList.toggle('active', isAct);
+      if (isAct) activeEl = el;
     });
-  }
-
-  function setCrumb(text) {
-    var el = app.querySelector('#crumb');
-    if (el) el.innerHTML = text;
+    if (activeEl && navSliderCtrl) {
+      navSliderCtrl.moveTo(activeEl, false);
+    }
   }
 
   /* ================================================================
@@ -327,18 +1338,72 @@
     return h || '';
   }
 
+  function loadingHTML(title, desc) {
+    return '<div class="card"><div class="card-body"><div class="lg-loading" role="status" aria-live="polite">'
+      + '<div class="lg-spinner" aria-hidden="true"></div>'
+      + '<h4>' + esc(title || '正在加载') + '</h4>'
+      + '<p>' + esc(desc || '请稍候，正在准备页面数据…') + '</p>'
+      + '<div class="lg-skeleton-group" aria-hidden="true">'
+      + '  <div class="lg-skeleton-line"></div>'
+      + '  <div class="lg-skeleton-line short"></div>'
+      + '</div></div></div></div>';
+  }
+
+  function renderStatePage(opts) {
+    var user = Store.currentUser();
+    var view = app.querySelector('#view');
+    if (!view) return;
+    var icTone = opts.tone === 'bad' ? ' is-bad' : (opts.tone === 'warn' ? ' is-warn' : '');
+    var homeTarget = user ? ('#' + (firstAllowedPath(user.role) || homePath(user.role))) : '#';
+    view.innerHTML = ''
+      + '<div class="card state-card"><div class="card-body"><div class="state-wrap">'
+      + '  <div class="state-badge-row">'
+      + '    <div class="state-ic' + icTone + '">' + (opts.iconSVG || ICONS.lock) + '</div>'
+      + '  </div>'
+      + '  <div><span class="state-code">' + esc(opts.code || 'INFO') + '</span></div>'
+      + '  <h3 style="margin-top:14px">' + esc(opts.title || '页面状态提示') + '</h3>'
+      + '  <p>' + esc(opts.desc || '') + '</p>'
+      + (opts.path ? '<div class="state-path">#' + esc(opts.path) + '</div>' : '')
+      + '  <div class="state-actions">'
+      + '    <button class="btn btn-primary" id="state-home" type="button">' + esc(opts.homeLabel || '返回工作台') + '</button>'
+      + (opts.showBack ? '<button class="btn btn-ghost" id="state-back" type="button">返回上一页</button>' : '')
+      + '  </div>'
+      + '</div></div></div>';
+    var hBtn = view.querySelector('#state-home');
+    if (hBtn) hBtn.onclick = function () { location.hash = homeTarget; };
+    var bBtn = view.querySelector('#state-back');
+    if (bBtn) bBtn.onclick = function () {
+      if (window.history.length > 1) window.history.back();
+      else location.hash = homeTarget;
+    };
+  }
+
   function route(user) {
     var path = currentPath();
     var seg = path.split('?')[0].split('/').filter(Boolean);
 
-    if (!path || seg[0] !== user.role) {
+    if (!path || !seg.length) {
       location.hash = '#' + (firstAllowedPath(user.role) || homePath(user.role));
+      return;
+    }
+
+    var isKnownRole = seg[0] === 'teacher' || seg[0] === 'student' || seg[0] === 'admin';
+    if (!isKnownRole) {
+      setActiveNav('');
+      renderNotFound(path);
+      return;
+    }
+
+    if (seg[0] !== user.role) {
+      setActiveNav('');
+      renderForbidden(null, '当前登录身份为「' + ROLE_LABEL[user.role] + '」，无权访问「' + ROLE_LABEL[seg[0]] + '」页面。', path);
       return;
     }
 
     var moduleId = routeModule(seg);
     if (moduleId && !Store.can(user.role, moduleId)) {
-      renderForbidden(moduleId);
+      setActiveNav('');
+      renderForbidden(moduleId, null, path);
       return;
     }
 
@@ -346,81 +1411,98 @@
     setActiveNav(moduleId);
 
     try {
-      if (seg[0] === 'teacher') routeTeacher(seg, view, user);
-      else if (seg[0] === 'student') routeStudent(seg, view, user);
-      else routeAdmin(seg, view, user);
+      if (seg[0] === 'teacher') routeTeacher(seg, view, user, path);
+      else if (seg[0] === 'student') routeStudent(seg, view, user, path);
+      else routeAdmin(seg, view, user, path);
     } catch (err) {
       console.error(err);
-      view.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><div class="ic">!</div><h4>页面渲染失败</h4><p>' + esc(err.message) + '</p></div></div></div>';
+      renderStatePage({
+        code: '500 · RENDER ERROR',
+        tone: 'bad',
+        title: '页面渲染出现异常',
+        desc: err && err.message ? err.message : '请返回工作台重试。',
+        path: path,
+        showBack: true
+      });
     }
   }
 
   function routeModule(seg) {
     if (seg[0] === 'teacher') {
-      if (seg[1] === 'homework' && seg[2] === 'new') return 't.homework.new';
-      if (seg[1] === 'exam' && seg[2] === 'new') return 't.exam.new';
-      if (seg[1] === 'homework') return 't.homework.view';
-      if (seg[1] === 'exam') return 't.exam.view';
-      if (seg[1] === 'insight') return 't.insight';
+      if (seg.length === 3 && seg[1] === 'homework' && seg[2] === 'new') return 't.homework.new';
+      if (seg.length === 3 && seg[1] === 'exam' && seg[2] === 'new') return 't.exam.new';
+      if ((seg.length === 2 || seg.length === 3) && seg[1] === 'homework') return 't.homework.view';
+      if ((seg.length === 2 || seg.length === 3) && seg[1] === 'exam') return 't.exam.view';
+      if (seg.length === 2 && seg[1] === 'insight') return 't.insight';
     }
     if (seg[0] === 'student') {
-      if (seg[1] === 'homework') return 's.homework';
-      if (seg[1] === 'exam') return 's.exam';
-      if (seg[1] === 'work') return 's.homework';
-      if (seg[1] === 'scores') return 's.scores';
-      if (seg[1] === 'track') return 's.track';
+      if (seg.length === 2 && seg[1] === 'homework') return 's.homework';
+      if (seg.length === 2 && seg[1] === 'exam') return 's.exam';
+      if (seg.length === 3 && seg[1] === 'work') {
+        var wa = Store.getAssignment(seg[2]);
+        return (wa && wa.type === 'exam') ? 's.exam' : 's.homework';
+      }
+      if (seg.length === 2 && seg[1] === 'scores') return 's.scores';
+      if (seg.length === 2 && seg[1] === 'track') return 's.track';
     }
     if (seg[0] === 'admin') {
-      if (seg[1] === 'users') return 'a.users';
-      if (seg[1] === 'perms') return 'a.perms';
-      if (seg[1] === 'settings') return 'a.settings';
+      if (seg.length === 2 && seg[1] === 'users') return 'a.users';
+      if (seg.length === 2 && seg[1] === 'perms') return 'a.perms';
+      if (seg.length === 2 && seg[1] === 'settings') return 'a.settings';
     }
     return null;
   }
 
-  function renderForbidden(moduleId) {
-    var user = Store.currentUser();
-    app.querySelector('#view').innerHTML = ''
-      + '<div class="card"><div class="card-body">'
-      + '  <div class="empty"><div class="ic">锁</div>'
-      + '    <h4>暂无访问权限</h4>'
-      + '    <p>当前角色无权访问「' + esc(MODULE_LABEL[moduleId] || '该模块') + '」，请联系管理员在「权限管理」中开通。</p>'
-      + '    <p style="margin-top:16px"><button class="btn btn-primary" id="go-home">返回可用页面</button></p>'
-      + '  </div></div></div>';
-    var btn = app.querySelector('#go-home');
-    if (btn) btn.onclick = function () {
-      location.hash = '#' + (firstAllowedPath(user.role) || homePath(user.role));
-    };
+  function renderForbidden(moduleId, customDesc, path) {
+    renderStatePage({
+      code: '403 · FORBIDDEN',
+      tone: 'warn',
+      iconSVG: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>',
+      title: '暂无访问权限',
+      desc: customDesc || ('当前角色无权访问「' + (MODULE_LABEL[moduleId] || '该模块') + '」，如需开通请联系管理员在权限矩阵中调整。'),
+      path: path || '',
+      homeLabel: '返回可用工作台',
+      showBack: true
+    });
+  }
+
+  function renderNotFound(path, customTitle, customDesc) {
+    renderStatePage({
+      code: '404 · NOT FOUND',
+      tone: 'primary',
+      iconSVG: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/><path d="M9 9l4 4M13 9l-4 4"/></svg>',
+      title: customTitle || '页面不存在',
+      desc: customDesc || '你访问的链接无效或内容已被移除，请检查地址或返回工作台继续使用。',
+      path: path || '',
+      homeLabel: '返回工作台',
+      showBack: true
+    });
   }
 
   /* ================================================================
      教师端
      ================================================================ */
-  function routeTeacher(seg, view, user) {
-    if (seg[1] === 'homework' && seg[2] === 'new') return pageAssignForm(view, user, 'homework');
-    if (seg[1] === 'exam' && seg[2] === 'new') return pageAssignForm(view, user, 'exam');
-    if (seg[1] === 'homework' && seg[2]) return pageAssignDetail(view, user, seg[2], 'homework');
-    if (seg[1] === 'exam' && seg[2]) return pageAssignDetail(view, user, seg[2], 'exam');
-    if (seg[1] === 'insight') return pageInsight(view, user);
-    if (seg[1] === 'homework') return pageAssignList(view, user, 'homework');
-    if (seg[1] === 'exam') return pageAssignList(view, user, 'exam');
-    view.innerHTML = '';
+  function routeTeacher(seg, view, user, path) {
+    if (seg.length === 3 && seg[1] === 'homework' && seg[2] === 'new') return pageAssignForm(view, user, 'homework');
+    if (seg.length === 3 && seg[1] === 'exam' && seg[2] === 'new') return pageAssignForm(view, user, 'exam');
+    if (seg.length === 3 && seg[1] === 'homework') return pageAssignDetail(view, user, seg[2], 'homework');
+    if (seg.length === 3 && seg[1] === 'exam') return pageAssignDetail(view, user, seg[2], 'exam');
+    if (seg.length === 2 && seg[1] === 'insight') return pageInsight(view, user);
+    if (seg.length === 2 && seg[1] === 'homework') return pageAssignList(view, user, 'homework');
+    if (seg.length === 2 && seg[1] === 'exam') return pageAssignList(view, user, 'exam');
+    renderNotFound(path);
   }
 
   /* -------------------------------------------------- 布置作业 / 考试 */
   function pageAssignForm(view, user, type) {
     var isExam = type === 'exam';
-    setCrumb('<b>' + (isExam ? '考试布置' : '作业布置') + '</b>');
-
     var list = Store.listAssignments({ type: type, teacherId: user.id });
 
     view.innerHTML = ''
-      + '<div class="page-head">'
-      + '  <div><h2>' + (isExam ? '考试布置' : '作业布置') + '</h2>'
-      + '  <p>' + (isExam ? '发布考试题目，学生开考后限时作答，交卷即自动判分' : '发布编程作业，学生提交后由系统自动编译、运行并评分') + '</p></div>'
-      + '</div>'
+      + pageHeadHTML('教师工作台 · 教学任务', isExam ? '考试布置' : '作业布置',
+          isExam ? '发布限时编程考试，交卷后自动判分与统计' : '发布实践作业，学生提交即触发自动判分')
       + '<div class="card">'
-      + '  <div class="card-head"><h3>新建' + (isExam ? '考试' : '作业') + '</h3><span class="sub">带 * 为必填项</span></div>'
+      + '  <div class="card-head"><h3>新建' + (isExam ? '考试' : '作业') + '</h3></div>'
       + '  <div class="card-body">'
       + '    <form id="assign-form">'
       + '      <div class="form-grid">'
@@ -444,37 +1526,34 @@
                 + '        <div class="field"><label>满分</label>'
                 + '          <input class="input" name="totalScore" type="number" value="100" min="10" max="100"></div>')
       + '        <div class="field full"><label>题目描述 *</label>'
-      + '          <textarea class="textarea" name="description" rows="5" placeholder="描述题目要求、输入输出格式，例如：&#10;从键盘读入三个整数，输出其中的最大值。&#10;输入示例：12 30 25&#10;输出示例：最大值是：30" required></textarea>'
-      + '          <div class="form-tip">建议写清输入格式与输出格式，学生端会原样展示。</div></div>'
+      + '          <textarea class="textarea" name="description" rows="4" placeholder="描述题目要求与输入输出示例" required></textarea></div>'
       + '        <div class="field full"><label>标准答案输出 *</label>'
-      + '          <textarea class="code" name="expectedOutput" rows="4" placeholder="这里填写程序正确运行后的完整输出，系统会逐行比对">'
-      + '          </textarea>'
-      + '          <div class="form-tip">判题时把学生的实际输出与这段内容逐行比对，完全一致即满分。</div></div>'
+      + '          <textarea class="code" name="expectedOutput" rows="4" placeholder="填写程序正确运行后的完整输出"></textarea></div>'
       + '        <div class="field full"><label>初始代码（可选）</label>'
-      + '          <textarea class="code" name="starterCode" rows="6" placeholder="学生打开题目时看到的代码框架"></textarea>'
-      + '          <div class="form-tip">切换语言时会自动填充该语言的默认框架。</div></div>'
+      + '          <textarea class="code" name="starterCode" rows="5" placeholder="学生打开题目时看到的代码框架"></textarea></div>'
       + '      </div>'
-      + '      <div class="row" style="margin-top:18px">'
-      + '        <button class="btn btn-primary" type="submit">' + (isExam ? '发布考试' : '发布作业') + '</button>'
+      + '      <div class="row" style="margin-top:20px">'
+      + '        <button class="btn btn-primary" type="submit">' + (isExam ? '发布考试 →' : '发布作业 →') + '</button>'
       + '        <button class="btn btn-ghost" type="reset">清空</button>'
-      + '        <span class="spacer"></span>'
-      + '        <span class="muted" style="font-size:12px">发布后学生端立即可见</span>'
       + '      </div>'
       + '    </form>'
       + '  </div>'
       + '</div>'
       + '<div class="card">'
-      + '  <div class="card-head"><h3>已发布的' + (isExam ? '考试' : '作业') + '</h3><span class="sub">共 ' + list.length + ' 条</span></div>'
+      + '  <div class="card-head"><h3>已发布的' + (isExam ? '考试' : '作业') + '</h3><span class="sub">共 ' + list.length + ' 项</span></div>'
       + '  <div class="card-body tight">' + assignTable(list, type) + '</div>'
       + '</div>';
 
     var form = view.querySelector('#assign-form');
     var langSel = form.language;
     var starter = form.starterCode;
+    var savedTeacherLang = getLastLang(user.id);
+    if (savedTeacherLang) langSel.value = savedTeacherLang;
     starter.value = starterFor(langSel.value);
     var lastAuto = starter.value;
 
     langSel.onchange = function () {
+      setLastLang(user.id, langSel.value);
       if (!starter.value.trim() || starter.value === lastAuto) {
         starter.value = starterFor(langSel.value);
         lastAuto = starter.value;
@@ -489,6 +1568,7 @@
       var expected = (fd.get('expectedOutput') || '').replace(/\r\n/g, '\n').replace(/\s+$/, '');
       if (!title || !desc) { toast('请填写题目名称与题目描述', 'err'); return; }
       if (!expected) { toast('请填写标准答案输出，系统需要它来判分', 'err'); return; }
+      setLastLang(user.id, fd.get('language'));
 
       var deadlineStr = fd.get('deadline');
       var item = Store.addAssignment({
@@ -504,32 +1584,72 @@
         duration: isExam ? Number(fd.get('duration') || 45) : 0,
         teacherId: user.id
       });
-      toast((isExam ? '考试' : '作业') + '《' + item.title + '》已发布，学生端已同步', 'ok');
+      toast((isExam ? '考试' : '作业') + '《' + item.title + '》已发布', 'ok');
       pageAssignForm(view, user, type);
+      refreshFX(view);
     };
 
     bindAssignTable(view, type);
   }
 
+  /**
+   * 统一计算某道作业/考试的当前班级应交名单与统计（过滤已转班学生的历史答卷，保证列表筛选、已收齐徽章、详情统计口径 100% 一致）
+   */
+  function getAssignmentRoster(a) {
+    var students = Store.classStudents(a.className);
+    var subs = Store.listSubmissions({ assignmentId: a.id });
+    var subMap = {};
+    subs.forEach(function (s) { subMap[s.studentId] = s; });
+    var inClassMap = {};
+    var roster = students.map(function (stu) {
+      inClassMap[stu.id] = true;
+      return { student: stu, sub: subMap[stu.id] || null };
+    });
+    var submittedItems = roster.filter(function (r) { return !!r.sub; });
+    var missingItems = roster.filter(function (r) { return !r.sub; });
+    var extraSubs = subs.filter(function (s) { return !inClassMap[s.studentId]; });
+    var sum = submittedItems.reduce(function (acc, r) { return acc + (r.sub.score || 0); }, 0);
+    var fullCnt = submittedItems.filter(function (r) { return r.sub.score >= r.sub.max; }).length;
+    return {
+      total: roster.length,
+      submitted: submittedItems.length,
+      missingCount: missingItems.length,
+      avg: submittedItems.length ? Math.round(sum / submittedItems.length) : 0,
+      full: fullCnt,
+      complete: roster.length > 0 && missingItems.length === 0,
+      incomplete: roster.length > 0 && missingItems.length > 0,
+      roster: roster,
+      submittedItems: submittedItems,
+      missingItems: missingItems,
+      extraSubs: extraSubs
+    };
+  }
+
   function assignTable(list, type) {
     if (!list.length) {
       return '<div class="empty"><div class="ic">空</div><h4>还没有发布' + (type === 'exam' ? '考试' : '作业') + '</h4>'
-        + '<p>在上方表单中填写题目信息并发布</p></div>';
+        + '<p>在上方填写题目信息并发布</p></div>';
     }
     return '<div class="table-wrap"><table class="tb"><thead><tr>'
-      + '<th>题目</th><th>班级</th><th>语言</th><th>截止时间</th><th>提交情况</th><th>平均分</th><th style="text-align:right">操作</th>'
+      + '<th>题目</th><th>班级</th><th>语言</th><th>截止与状态</th><th>提交进度</th><th>平均分</th><th style="text-align:right">操作</th>'
       + '</tr></thead><tbody>'
       + list.map(function (a) {
-          var st = Store.assignmentStats(a.id);
+          var st = getAssignmentRoster(a);
           var pct = st.total ? Math.round(st.submitted / st.total * 100) : 0;
+          var expired = a.deadline < Date.now();
+          var statusBadge = st.complete
+            ? '<span class="badge ok dot">已收齐</span>'
+            : expired
+              ? '<span class="badge">已截止</span>'
+              : '<span class="badge info dot">进行中</span>';
           return '<tr>'
             + '<td><div class="cell-strong">' + esc(a.title) + '</div>'
-            + '<div class="cell-sub">发布 ' + relTime(a.createdAt) + (a.duration ? ' · 限时 ' + a.duration + ' 分钟' : '') + '</div></td>'
+            + '<div class="cell-sub">' + relTime(a.createdAt) + (a.duration ? ' · 限时 ' + a.duration + ' 分钟' : '') + '</div></td>'
             + '<td>' + esc(a.className) + '</td>'
             + '<td><span class="tag-lang">' + langName(a.language) + '</span></td>'
-            + '<td>' + fmtTime(a.deadline) + '</td>'
-            + '<td style="min-width:150px"><div class="row"><span class="mono">' + st.submitted + '/' + st.total + '</span>'
-            + '<div class="bar" style="flex:1;min-width:60px"><i style="width:' + pct + '%"></i></div></div></td>'
+            + '<td><div>' + fmtTime(a.deadline) + '</div><div style="margin-top:4px">' + statusBadge + '</div></td>'
+            + '<td style="min-width:155px"><div class="row"><span class="mono">' + st.submitted + '/' + st.total + '</span>'
+            + '<div class="bar" style="flex:1;min-width:64px"><i style="width:' + pct + '%"></i></div></div></td>'
             + '<td class="mono">' + (st.submitted ? st.avg : '—') + '</td>'
             + '<td><div class="td-actions">'
             + '<button class="btn btn-ghost btn-sm" data-open="' + a.id + '">查看提交</button>'
@@ -549,7 +1669,7 @@
       btn.onclick = function () {
         var a = Store.getAssignment(btn.dataset.del);
         if (!a) return;
-        confirmBox('确定删除《' + a.title + '》吗？该题目下已提交的答卷也会一并删除，操作不可恢复。', '删除')
+        confirmBox('确定删除《' + a.title + '》吗？该题目下已提交的答卷也会一并删除。', '删除')
           .then(function (ok) {
             if (!ok) return;
             Store.deleteAssignment(a.id);
@@ -563,87 +1683,385 @@
   /* -------------------------------------------------- 作业查看 / 试卷查看 */
   function pageAssignList(view, user, type) {
     var isExam = type === 'exam';
-    setCrumb('<b>' + (isExam ? '试卷查看' : '作业查看') + '</b>');
-    var list = Store.listAssignments({ type: type, teacherId: user.id });
+    var allList = Store.listAssignments({ type: type, teacherId: user.id });
 
-    var totalSub = list.reduce(function (n, a) { return n + Store.listSubmissions({ assignmentId: a.id }).length; }, 0);
-    var allScores = [];
-    list.forEach(function (a) {
-      Store.listSubmissions({ assignmentId: a.id }).forEach(function (s) { allScores.push(s.score); });
+    var classSet = {};
+    var classes = [];
+    Store.classes().forEach(function (c) {
+      if (c && !classSet[c]) { classSet[c] = true; classes.push(c); }
     });
-    var avg = allScores.length ? Math.round(allScores.reduce(function (x, y) { return x + y; }, 0) / allScores.length) : 0;
+    allList.forEach(function (a) {
+      if (a.className && !classSet[a.className]) { classSet[a.className] = true; classes.push(a.className); }
+    });
+
+    var selectedClass = 'all';
+    var selectedStatus = 'all';
+
+    var ddItems = [{ value: 'all', label: '全部班级', selected: true }].concat(classes.map(function (c) {
+      return { value: c, label: c, selected: false };
+    }));
+    var classDD = dropdownHTML({
+      id: 'assign-class-dd',
+      align: 'right',
+      triggerHTML: '全部班级',
+      items: ddItems
+    });
+    var exportSVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<path d="M8 2.5v7.5"/><path d="M5 7.2L8 10.2l3-3"/><path d="M2.5 12.5h11"/></svg>';
+    var headActions = classDD
+      + '<button class="btn btn-ghost" id="export-assign-csv" type="button">' + exportSVG + '<span>导出 CSV</span></button>';
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>' + (isExam ? '试卷查看' : '作业查看') + '</h2>'
-      + '<p>' + (isExam ? '查看考试题目与学生答卷' : '查看已布置作业的提交情况与自动评分结果') + '</p></div></div>'
-      + '<div class="stats">'
-      + '  <div class="stat"><div class="k">题目数量</div><div class="v">' + list.length + '<small>个</small></div></div>'
-      + '  <div class="stat"><div class="k">累计提交</div><div class="v">' + totalSub + '<small>份</small></div></div>'
-      + '  <div class="stat"><div class="k">平均得分</div><div class="v">' + (allScores.length ? avg : '—') + '<small>分</small></div></div>'
-      + '  <div class="stat accent"><div class="k">自动判分率</div><div class="v">100<small>%</small></div></div>'
-      + '</div>'
-      + '<div class="card"><div class="card-head"><h3>题目列表</h3><span class="sub">点击行可查看该题全部答卷</span></div>'
-      + '<div class="card-body tight">' + assignTable(list, type) + '</div></div>';
+      + pageHeadHTML('教师工作台 · 批阅概览', isExam ? '试卷查看' : '作业查看',
+          isExam ? '掌握考试作答进度与自动判分分布，支持按班级状态筛选与导出成绩单' : '查看各班级作业提交情况与评分结果，支持按班级状态筛选与导出成绩单',
+          headActions)
+      + '<div class="stats" id="assign-stats"></div>'
+      + '<div class="card">'
+      + '  <div class="card-head">'
+      + '    <h3>题目列表</h3>'
+      + '    <span class="sub" id="assign-count"></span>'
+      + '    <div class="filter-toolbar">'
+      + '      <div class="chips" id="assign-status-chips">'
+      + '        <button type="button" class="chip active" data-st="all">全部</button>'
+      + '        <button type="button" class="chip" data-st="active">进行中</button>'
+      + '        <button type="button" class="chip" data-st="expired">已截止</button>'
+      + '        <button type="button" class="chip" data-st="incomplete">未收齐</button>'
+      + '        <button type="button" class="chip" data-st="complete">已收齐</button>'
+      + '      </div>'
+      + '    </div>'
+      + '  </div>'
+      + '  <div class="card-body tight" id="assign-table-box"></div>'
+      + '</div>';
 
-    bindAssignTable(view, type);
+    function getFiltered() {
+      var now = Date.now();
+      return allList.filter(function (a) {
+        if (selectedClass !== 'all' && a.className !== selectedClass) return false;
+        if (selectedStatus === 'all') return true;
+        var st = getAssignmentRoster(a);
+        var expired = a.deadline < now;
+        if (selectedStatus === 'active') return !expired;
+        if (selectedStatus === 'expired') return expired;
+        if (selectedStatus === 'complete') return st.complete;
+        if (selectedStatus === 'incomplete') return st.incomplete;
+        return true;
+      });
+    }
+
+    function renderListView() {
+      var list = getFiltered();
+      var totalSub = 0;
+      var allScores = [];
+      list.forEach(function (a) {
+        var st = getAssignmentRoster(a);
+        totalSub += st.submitted;
+        st.submittedItems.forEach(function (item) { allScores.push(item.sub.score); });
+      });
+      var avg = allScores.length ? Math.round(allScores.reduce(function (x, y) { return x + y; }, 0) / allScores.length) : 0;
+
+      var statsEl = view.querySelector('#assign-stats');
+      statsEl.innerHTML = ''
+        + statCardHTML('筛选题目', list.length + '<small>个</small>', 'list', false)
+        + statCardHTML('累计提交', totalSub + '<small>份</small>', 'file', false)
+        + statCardHTML('平均得分', (allScores.length ? avg : '—') + '<small>分</small>', 'star', false)
+        + statCardHTML('自动判分率', '100<small>%</small>', 'bolt', true);
+
+      var cntEl = view.querySelector('#assign-count');
+      if (cntEl) {
+        cntEl.textContent = (selectedClass === 'all' && selectedStatus === 'all')
+          ? '共 ' + allList.length + ' 个题目'
+          : '显示 ' + list.length + ' / ' + allList.length + ' 个题目';
+      }
+
+      var box = view.querySelector('#assign-table-box');
+      if (!list.length && allList.length) {
+        box.innerHTML = '<div class="empty"><div class="ic">筛</div><h4>当前筛选条件下没有匹配的' + (isExam ? '试卷' : '作业') + '</h4>'
+          + '<p>可以切换班级或状态筛选条件查看其他题目</p></div>';
+      } else {
+        box.innerHTML = assignTable(list, type);
+        bindAssignTable(box, type);
+      }
+
+      refreshFX(statsEl);
+    }
+
+    bindDropdown(view, 'assign-class-dd', function (val, btn, dd) {
+      selectedClass = val;
+      var lbl = dd.querySelector('[data-dd-label]');
+      if (lbl) lbl.textContent = val === 'all' ? '全部班级' : val;
+      dd.querySelectorAll('.dropdown-item').forEach(function (it) {
+        var sel = it.dataset.ddVal === val;
+        it.classList.toggle('is-selected', sel);
+        var ck = it.querySelector('.check');
+        if (sel && !ck) it.insertAdjacentHTML('beforeend', '<span class="check">&#10003;</span>');
+        else if (!sel && ck) ck.remove();
+      });
+      renderListView();
+    });
+
+    view.querySelectorAll('#assign-status-chips .chip').forEach(function (ch) {
+      ch.onclick = function () {
+        selectedStatus = ch.dataset.st;
+        view.querySelectorAll('#assign-status-chips .chip').forEach(function (x) {
+          x.classList.toggle('active', x === ch);
+        });
+        renderListView();
+      };
+    });
+
+    view.querySelector('#export-assign-csv').onclick = function () {
+      var list = getFiltered();
+      if (!list.length) {
+        toast('当前筛选条件下暂无可导出的记录', 'err');
+        return;
+      }
+      var headers = ['题目', '班级', '语言', '学生', '学号', '提交状态', '提交时间', '用时', '得分', '满分'];
+      var rows = [];
+      list.forEach(function (a) {
+        var st = getAssignmentRoster(a);
+        st.roster.forEach(function (item) {
+          var stu = item.student;
+          var s = item.sub;
+          rows.push([
+            a.title,
+            a.className,
+            langName(a.language),
+            stu.name,
+            stu.no || '—',
+            s ? '已提交' : '未提交',
+            s ? fmtTime(s.submittedAt) : '—',
+            s ? fmtDuration(s.elapsed) : '—',
+            s ? s.score : '—',
+            a.totalScore
+          ]);
+        });
+        st.extraSubs.forEach(function (s) {
+          var stu = Store.userById(s.studentId) || { name: '已移出学生', no: '—', className: '' };
+          var statusText = stu.className ? ('已提交（已转班至' + stu.className + '）') : '已提交（已转班）';
+          rows.push([
+            a.title,
+            a.className,
+            langName(a.language),
+            stu.name,
+            stu.no || '—',
+            statusText,
+            fmtTime(s.submittedAt),
+            fmtDuration(s.elapsed),
+            s.score,
+            a.totalScore
+          ]);
+        });
+      });
+      if (!rows.length) {
+        toast('所选题目对应班级暂无学生数据', 'err');
+        return;
+      }
+      var scopeTag = selectedClass === 'all' ? '全部班级' : selectedClass;
+      var fname = '码尺-' + (isExam ? '试卷成绩' : '作业成绩') + '-' + scopeTag + '-' + csvDateTag() + '.csv';
+      downloadCSV(fname, headers, rows);
+      toast('已导出 CSV（共 ' + rows.length + ' 条学生记录）', 'ok');
+    };
+
+    renderListView();
   }
 
   function pageAssignDetail(view, user, assignmentId, type) {
     var a = Store.getAssignment(assignmentId);
-    if (!a) { view.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><h4>题目不存在</h4></div></div></div>'; return; }
+    if (!a) {
+      renderNotFound(currentPath(), '题目不存在或已被删除', '请返回题目列表查看其他作业或试卷。');
+      return;
+    }
     var isExam = a.type === 'exam';
-    setCrumb('<b>' + (isExam ? '试卷查看' : '作业查看') + '</b> / ' + esc(a.title));
+    var st = getAssignmentRoster(a);
+    var roster = st.roster;
+    var missing = st.missingItems;
+    var extraSubs = st.extraSubs;
+    var detailFilter = 'all';
 
-    var subs = Store.listSubmissions({ assignmentId: a.id });
-    var students = Store.classStudents(a.className);
-    var st = Store.assignmentStats(a.id);
-    var submittedIds = subs.map(function (s) { return s.studentId; });
-    var missing = students.filter(function (s) { return submittedIds.indexOf(s.id) === -1; });
-
-    var rows = subs.map(function (s) {
-      var stu = Store.userById(s.studentId) || { name: '未知学生', no: '—' };
-      return '<tr>'
-        + '<td><div class="cell-strong">' + esc(stu.name) + '</div><div class="cell-sub mono">' + esc(stu.no) + '</div></td>'
-        + '<td>' + fmtTime(s.submittedAt) + '<div class="cell-sub">用时 ' + fmtDuration(s.elapsed) + '</div></td>'
-        + '<td><div class="row" style="gap:8px"><span class="mono" style="font-weight:700;color:' + (s.score >= s.max ? 'var(--ok)' : 'var(--ink)') + '">' + s.score + '</span>'
-        + '<div class="bar' + (s.score >= s.max ? ' ok' : '') + '" style="flex:1;min-width:70px"><i style="width:' + s.score + '%"></i></div></div></td>'
-        + '<td>' + scoreBadge(s.score, s.max) + '</td>'
-        + '<td><div class="td-actions"><button class="btn btn-ghost btn-sm" data-file="' + s.id + '">查看代码</button></div></td>'
-        + '</tr>';
-    }).join('');
+    var exportSVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<path d="M8 2.5v7.5"/><path d="M5 7.2L8 10.2l3-3"/><path d="M2.5 12.5h11"/></svg>';
 
     view.innerHTML = ''
-      + '<div class="page-head">'
-      + '  <div><h2>' + esc(a.title) + '</h2><p>' + esc(a.className) + ' · ' + langName(a.language) + ' · 满分 ' + a.totalScore + ' 分</p></div>'
-      + '  <div class="actions"><button class="btn btn-ghost" id="back">返回列表</button></div>'
-      + '</div>'
+      + pageHeadHTML((isExam ? '试卷详情' : '作业详情') + ' · ' + a.className, a.title,
+          langName(a.language) + ' · 满分 ' + a.totalScore + ' 分 · 截止 ' + fmtTime(a.deadline),
+          '<button class="btn btn-ghost" id="export-detail-csv" type="button">' + exportSVG + '<span>导出 CSV</span></button>'
+          + '<button class="btn btn-ghost" id="back" type="button">← 返回列表</button>')
       + '<div class="stats">'
-      + '  <div class="stat"><div class="k">应交人数</div><div class="v">' + st.total + '<small>人</small></div></div>'
-      + '  <div class="stat"><div class="k">已提交</div><div class="v">' + st.submitted + '<small>份</small></div></div>'
-      + '  <div class="stat"><div class="k">平均分</div><div class="v">' + (st.submitted ? st.avg : '—') + '</div></div>'
-      + '  <div class="stat accent"><div class="k">满分人数</div><div class="v">' + st.full + '<small>人</small></div></div>'
+      + statCardHTML('应交人数', st.total + '<small>人</small>', 'users', false)
+      + statCardHTML('已提交', st.submitted + '<small>份</small>', 'file', false)
+      + statCardHTML('平均分', (st.submitted ? st.avg : '—'), 'chart', false)
+      + statCardHTML('满分人数', st.full + '<small>人</small>', 'star', true)
       + '</div>'
       + '<div class="card">'
-      + '  <div class="card-head"><h3>题目要求</h3><span class="sub">截止 ' + fmtTime(a.deadline) + '</span></div>'
+      + '  <div class="card-head"><h3>题目要求</h3></div>'
       + '  <div class="card-body"><div class="problem">' + esc(a.description) + '</div>'
-      + '    <div style="margin-top:14px"><div class="form-section-title">标准答案输出</div>'
-      + '    <pre style="margin:0;background:#0F172A;color:#E2E8F0;padding:12px 14px;border-radius:10px;font-family:var(--mono);font-size:12.5px;white-space:pre-wrap">' + esc(a.expectedOutput) + '</pre></div>'
+      + '    <div style="margin-top:18px"><div class="form-section-title">标准答案输出</div>'
+      + '    <pre style="margin:0;background:#0F172A;color:#E2E8F0;padding:15px 18px;border-radius:14px;font-family:var(--mono);font-size:13.5px;white-space:pre-wrap">' + esc(a.expectedOutput) + '</pre></div>'
       + '  </div>'
       + '</div>'
       + '<div class="card">'
-      + '  <div class="card-head"><h3>提交记录</h3><span class="sub">' + st.submitted + ' 份答卷，均由系统自动判分</span></div>'
-      + '  <div class="card-body tight">'
-      + (subs.length
-          ? '<div class="table-wrap"><table class="tb"><thead><tr><th>学生</th><th>提交时间</th><th>得分</th><th>状态</th><th style="text-align:right">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-          : '<div class="empty"><div class="ic">空</div><h4>还没有学生提交</h4><p>学生提交后，系统会自动判分并在这里显示</p></div>')
+      + '  <div class="card-head"><h3>提交记录</h3><span class="sub" id="detail-sub-count">共 ' + st.submitted + ' / ' + st.total + ' 份</span>'
+      + '    <div class="filter-toolbar">'
+      + '      <div class="chips" id="detail-status-chips">'
+      + '        <button type="button" class="chip active" data-df="all">全部学生</button>'
+      + '        <button type="button" class="chip" data-df="submitted">已提交</button>'
+      + '        <button type="button" class="chip" data-df="missing">未提交</button>'
+      + '        <button type="button" class="chip" data-df="full">满分</button>'
+      + '        <button type="button" class="chip" data-df="deducted">有扣分</button>'
+      + '      </div>'
+      + '    </div>'
       + '  </div>'
+      + '  <div class="card-body tight" id="detail-sub-box"></div>'
       + '</div>'
       + (missing.length
           ? '<div class="card"><div class="card-head"><h3>未提交名单</h3><span class="sub">' + missing.length + ' 人</span></div>'
             + '<div class="card-body"><div class="row wrap">'
-            + missing.map(function (s) { return '<span class="badge">' + esc(s.name) + ' · ' + esc(s.no) + '</span>'; }).join(' ')
+            + missing.map(function (r) { return '<span class="badge">' + esc(r.student.name) + ' · ' + esc(r.student.no) + '</span>'; }).join(' ')
+            + '</div></div></div>'
+          : '')
+      + (extraSubs.length
+          ? '<div class="card"><div class="card-head"><h3>历史转班提交</h3><span class="sub">共 ' + extraSubs.length + ' 份（不计入本班应交统计，导出 CSV 时已标注）</span>'
+            + '<div class="actions"><button type="button" class="btn btn-ghost btn-sm" id="export-extra-csv">' + exportSVG + '<span>导出转班记录 CSV</span></button></div></div>'
+            + '<div class="card-body"><div class="row wrap">'
+            + extraSubs.map(function (s) {
+                var stu = Store.userById(s.studentId) || { name: '已移出学生', no: '—' };
+                return '<button type="button" class="btn btn-ghost btn-sm" data-file="' + s.id + '">' + esc(stu.name) + '（' + s.score + ' 分）</button>';
+              }).join(' ')
             + '</div></div></div>'
           : '');
+
+    function getDetailRows() {
+      return roster.filter(function (r) {
+        if (detailFilter === 'all') return true;
+        if (detailFilter === 'submitted') return !!r.sub;
+        if (detailFilter === 'missing') return !r.sub;
+        if (detailFilter === 'full') return !!r.sub && r.sub.score >= r.sub.max;
+        if (detailFilter === 'deducted') return !!r.sub && r.sub.score < r.sub.max;
+        return true;
+      });
+    }
+
+    function renderDetailTable() {
+      var list = getDetailRows();
+      var cntEl = view.querySelector('#detail-sub-count');
+      if (cntEl) cntEl.textContent = '显示 ' + list.length + ' / ' + roster.length + ' 名学生';
+      var box = view.querySelector('#detail-sub-box');
+      if (!list.length) {
+        box.innerHTML = '<div class="empty"><div class="ic">空</div><h4>当前筛选条件下暂无记录</h4><p>切换状态胶囊可查看其他学生情况</p></div>';
+        return;
+      }
+      var rowsHTML = list.map(function (item) {
+        var stu = item.student;
+        var s = item.sub;
+        if (!s) {
+          return '<tr>'
+            + '<td><div class="cell-strong">' + esc(stu.name) + '</div><div class="cell-sub mono">' + esc(stu.no || '—') + '</div></td>'
+            + '<td class="muted">未提交</td>'
+            + '<td class="mono muted">—</td>'
+            + '<td><span class="badge">未提交</span></td>'
+            + '<td><div class="td-actions"><span class="muted" style="font-size:13px">等待提交</span></div></td>'
+            + '</tr>';
+        }
+        return '<tr>'
+          + '<td><div class="cell-strong">' + esc(stu.name) + '</div><div class="cell-sub mono">' + esc(stu.no || '—') + '</div></td>'
+          + '<td>' + fmtTime(s.submittedAt) + '<div class="cell-sub">用时 ' + fmtDuration(s.elapsed) + '</div></td>'
+          + '<td><div class="row" style="gap:10px"><span class="mono" style="font-weight:700;color:' + (s.score >= s.max ? 'var(--ok)' : 'var(--ink)') + '">' + s.score + '</span>'
+          + '<div class="bar' + (s.score >= s.max ? ' ok' : '') + '" style="flex:1;min-width:72px"><i style="width:' + Math.round(s.score / Math.max(1, s.max) * 100) + '%"></i></div></div></td>'
+          + '<td>' + scoreBadge(s.score, s.max) + '</td>'
+          + '<td><div class="td-actions"><button class="btn btn-ghost btn-sm" data-file="' + s.id + '">查看代码</button></div></td>'
+          + '</tr>';
+      }).join('');
+
+      box.innerHTML = '<div class="table-wrap"><table class="tb"><thead><tr>'
+        + '<th>学生</th><th>提交时间</th><th>得分</th><th>状态</th><th style="text-align:right">操作</th>'
+        + '</tr></thead><tbody>' + rowsHTML + '</tbody></table></div>';
+
+      box.querySelectorAll('[data-file]').forEach(function (btn) {
+        btn.onclick = function () { showSubmission(btn.dataset.file); };
+      });
+    }
+
+    view.querySelectorAll('#detail-status-chips .chip').forEach(function (ch) {
+      ch.onclick = function () {
+        detailFilter = ch.dataset.df;
+        view.querySelectorAll('#detail-status-chips .chip').forEach(function (x) {
+          x.classList.toggle('active', x === ch);
+        });
+        renderDetailTable();
+      };
+    });
+
+    function buildExtraDetailRow(s) {
+      var stu = Store.userById(s.studentId) || { name: '已移出学生', no: '—', className: '' };
+      var j = s.judge || {};
+      var deduct = (j.items || []).filter(function (i) { return i.deduction < 0; }).map(function (i) { return i.label; }).join('；');
+      var statusText = stu.className ? ('已提交（已转班至' + stu.className + '）') : '已提交（已转班）';
+      return [
+        stu.name,
+        stu.no || '—',
+        a.className,
+        statusText,
+        fmtTime(s.submittedAt),
+        fmtDuration(s.elapsed),
+        s.score,
+        s.max,
+        deduct || '无扣分'
+      ];
+    }
+
+    function getFilteredExtraSubs() {
+      if (detailFilter === 'missing') return [];
+      return extraSubs.filter(function (s) {
+        if (detailFilter === 'full') return s.score >= s.max;
+        if (detailFilter === 'deducted') return s.score < s.max;
+        return true;
+      });
+    }
+
+    view.querySelector('#export-detail-csv').onclick = function () {
+      var list = getDetailRows();
+      var extras = getFilteredExtraSubs();
+      if (!list.length && !extras.length) {
+        toast('当前筛选条件下暂无可导出的学生记录', 'err');
+        return;
+      }
+      var headers = ['学生', '学号', '班级', '提交状态', '提交时间', '用时', '得分', '满分', '主要扣分'];
+      var rows = list.map(function (item) {
+        var stu = item.student;
+        var s = item.sub;
+        if (!s) {
+          return [stu.name, stu.no || '—', a.className, '未提交', '—', '—', '—', a.totalScore, '—'];
+        }
+        var j = s.judge || {};
+        var deduct = (j.items || []).filter(function (i) { return i.deduction < 0; }).map(function (i) { return i.label; }).join('；');
+        return [
+          stu.name,
+          stu.no || '—',
+          a.className,
+          '已提交',
+          fmtTime(s.submittedAt),
+          fmtDuration(s.elapsed),
+          s.score,
+          s.max,
+          deduct || '无扣分'
+        ];
+      });
+      extras.forEach(function (s) { rows.push(buildExtraDetailRow(s)); });
+      var safeTitle = String(a.title || '作业').replace(/[\\/:*?"<>|]/g, '_');
+      downloadCSV('码尺-' + safeTitle + '-' + a.className + '-' + csvDateTag() + '.csv', headers, rows);
+      toast('已导出《' + a.title + '》CSV（共 ' + rows.length + ' 条记录' + (extras.length ? '，含 ' + extras.length + ' 条历史转班' : '') + '）', 'ok');
+    };
+
+    var exportExtraBtn = view.querySelector('#export-extra-csv');
+    if (exportExtraBtn) {
+      exportExtraBtn.onclick = function () {
+        var headers = ['学生', '学号', '原布置班级', '提交状态', '提交时间', '用时', '得分', '满分', '主要扣分'];
+        var rows = extraSubs.map(buildExtraDetailRow);
+        var safeTitle = String(a.title || '作业').replace(/[\\/:*?"<>|]/g, '_');
+        downloadCSV('码尺-' + safeTitle + '-历史转班-' + csvDateTag() + '.csv', headers, rows);
+        toast('已导出历史转班 CSV（共 ' + rows.length + ' 条记录）', 'ok');
+      };
+    }
 
     view.querySelector('#back').onclick = function () {
       location.hash = '#/' + (isExam ? 'teacher/exam' : 'teacher/homework');
@@ -651,6 +2069,8 @@
     view.querySelectorAll('[data-file]').forEach(function (btn) {
       btn.onclick = function () { showSubmission(btn.dataset.file); };
     });
+
+    renderDetailTable();
   }
 
   function showSubmission(subId) {
@@ -660,25 +2080,24 @@
     var stu = Store.userById(s.studentId) || {};
     var j = s.judge || { items: [], expected: a.expectedOutput, actual: '' };
 
-    var m = openModal({
+    return openModal({
       title: '答卷详情 · ' + (stu.name || '') + ' · ' + s.score + ' / ' + s.max + ' 分',
       wide: true,
       body: ''
-        + '<div class="row" style="margin-bottom:12px;gap:8px">'
+        + '<div class="row wrap" style="margin-bottom:14px;gap:8px">'
         + '<span class="badge info">' + esc(a.title) + '</span>'
         + '<span class="tag-lang">' + langName(s.language) + '</span>'
         + '<span class="badge">' + fmtTime(s.submittedAt) + '</span>'
         + '<span class="badge">用时 ' + fmtDuration(s.elapsed) + '</span>'
         + '</div>'
-        + '<pre style="margin:0 0 16px;background:#0F172A;color:#E2E8F0;padding:14px 16px;border-radius:10px;font-family:var(--mono);font-size:12.5px;line-height:1.7;white-space:pre-wrap;max-height:300px;overflow:auto">' + esc(s.code) + '</pre>'
+        + '<pre style="margin:0 0 18px;background:#0F172A;color:#E2E8F0;padding:16px 18px;border-radius:14px;font-family:var(--mono);font-size:13.5px;line-height:1.75;white-space:pre-wrap;max-height:300px;overflow:auto">' + esc(s.code) + '</pre>'
         + renderJudgeDetail(j),
       footer: '<button class="btn btn-ghost" data-x>关闭</button>'
     });
-    return m;
   }
 
   /* ================================================================
-     判分结果渲染（教师端与学生端共用）
+     判分结果渲染
      ================================================================ */
   function renderJudgeDetail(j) {
     var items = (j.items || []).map(function (it) {
@@ -705,141 +2124,466 @@
   /* ================================================================
      学生端
      ================================================================ */
-  function routeStudent(seg, view, user) {
-    if (seg[1] === 'homework') return pageStudentList(view, user, 'homework');
-    if (seg[1] === 'exam') return pageStudentList(view, user, 'exam');
-    if (seg[1] === 'work') return pageWork(view, user, seg[2]);
-    if (seg[1] === 'scores') return pageScores(view, user);
-    if (seg[1] === 'track') return pageTrack(view, user);
-    view.innerHTML = '';
+  function routeStudent(seg, view, user, path) {
+    if (seg.length === 2 && seg[1] === 'homework') return pageStudentList(view, user, 'homework');
+    if (seg.length === 2 && seg[1] === 'exam') return pageStudentList(view, user, 'exam');
+    if (seg.length === 3 && seg[1] === 'work' && seg[2]) return pageWork(view, user, seg[2]);
+    if (seg.length === 2 && seg[1] === 'scores') return pageScores(view, user);
+    if (seg.length === 2 && seg[1] === 'track') return pageTrack(view, user);
+    renderNotFound(path);
   }
 
   function pageStudentList(view, user, type) {
     var isExam = type === 'exam';
-    setCrumb('<b>' + (isExam ? '考试查看' : '作业查看') + '</b>');
-    var list = Store.listAssignments({ type: type, className: user.className });
-
-    var cards = list.map(function (a) {
-      var sub = Store.findSubmission(a.id, user.id);
-      var expired = a.deadline < Date.now();
-      var badge = sub ? scoreBadge(sub.score, sub.max)
-        : expired ? '<span class="badge">已截止</span>'
-        : '<span class="badge info dot">待完成</span>';
-      var action = sub
-        ? '<button class="btn btn-ghost btn-sm" data-view="' + a.id + '">查看结果</button>'
-        : expired
-          ? '<button class="btn btn-ghost btn-sm" disabled>已截止</button>'
-          : '<button class="btn btn-primary btn-sm" data-do="' + a.id + '">' + (isExam ? '开始考试' : '开始作答') + '</button>';
-
-      return '<div class="work-card">'
-        + '<div class="row"><span class="tag-lang">' + langName(a.language) + '</span>' + badge
-        + '<span class="spacer"></span><span class="muted" style="font-size:12px">' + (a.duration ? '限时 ' + a.duration + ' 分钟' : '') + '</span></div>'
-        + '<h4>' + esc(a.title) + '</h4>'
-        + '<div class="desc">' + esc(a.description) + '</div>'
-        + '<div class="foot"><span class="muted" style="font-size:12px">截止 ' + fmtTime(a.deadline) + '</span>'
-        + '<span class="spacer"></span>' + action + '</div>'
-        + '</div>';
-    }).join('');
+    var allList = Store.listAssignments({ type: type, className: user.className });
+    var stFilter = 'all';
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>' + (isExam ? '考试查看' : '作业查看') + '</h2>'
-      + '<p>' + (isExam ? '限时考试，交卷后立即判分' : '完成老师布置的编程作业，提交后立即获得分数与反馈') + '</p></div></div>'
-      + (list.length
-          ? '<div class="sub-grid">' + cards + '</div>'
-          : '<div class="card"><div class="card-body"><div class="empty"><div class="ic">空</div><h4>暂无' + (isExam ? '考试' : '作业') + '</h4><p>老师发布后会显示在这里</p></div></div></div>');
+      + pageHeadHTML('学生空间 · ' + (user.className || '信息学部'),
+          isExam ? '考试中心' : '编程作业',
+          isExam ? '限时作答，交卷即时出分并沉淀过程记录' : '在线完成编程实验任务，提交即得详细评分与反馈')
+      + (allList.length
+          ? '<div class="chips" id="stu-status-chips">'
+            + '<button type="button" class="chip active" data-sf="all">全部</button>'
+            + '<button type="button" class="chip" data-sf="todo">待完成</button>'
+            + '<button type="button" class="chip" data-sf="done">已完成</button>'
+            + '<button type="button" class="chip" data-sf="expired">已截止</button>'
+            + '</div>'
+          : '')
+      + '<div id="stu-work-box"></div>';
 
-    view.querySelectorAll('[data-do]').forEach(function (btn) {
-      btn.onclick = function () { location.hash = '#/student/work/' + btn.dataset.do; };
+    function renderCards() {
+      var now = Date.now();
+      var list = allList.filter(function (a) {
+        if (stFilter === 'all') return true;
+        var sub = Store.findSubmission(a.id, user.id);
+        var expired = a.deadline < now;
+        if (stFilter === 'done') return !!sub;
+        if (stFilter === 'todo') return !sub && !expired;
+        if (stFilter === 'expired') return !sub && expired;
+        return true;
+      });
+
+      var box = view.querySelector('#stu-work-box');
+      if (!list.length) {
+        box.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><div class="ic">空</div>'
+          + '<h4>' + (allList.length ? '当前状态下暂无' : '暂无') + (isExam ? '考试' : '作业') + '</h4>'
+          + '<p>' + (allList.length ? '可切换上方状态胶囊查看全部题目' : '老师发布后会显示在这里') + '</p></div></div></div>';
+        refreshFX(box);
+        return;
+      }
+
+      var cards = list.map(function (a) {
+        var sub = Store.findSubmission(a.id, user.id);
+        var expired = a.deadline < now;
+        var badge = sub ? scoreBadge(sub.score, sub.max)
+          : expired ? '<span class="badge">已截止</span>'
+          : '<span class="badge info dot">待完成</span>';
+        var action = sub
+          ? '<button class="btn btn-ghost btn-sm" data-view="' + a.id + '">查看结果</button>'
+          : expired
+            ? '<button class="btn btn-ghost btn-sm" disabled>已截止</button>'
+            : '<button class="btn btn-primary btn-sm" data-do="' + a.id + '">' + (isExam ? '开始考试 →' : '开始作答 →') + '</button>';
+
+        return '<div class="work-card">'
+          + '<div class="row"><span class="tag-lang">' + langName(a.language) + '</span>' + badge
+          + '<span class="spacer"></span>'
+          + (a.duration ? '<span class="meta-time">限时 ' + a.duration + ' 分钟</span>' : '') + '</div>'
+          + '<h4>' + esc(a.title) + '</h4>'
+          + '<div class="desc">' + esc(a.description) + '</div>'
+          + '<div class="foot"><span class="meta-time">截止 ' + fmtTime(a.deadline) + '</span>'
+          + '<span class="spacer"></span>' + action + '</div>'
+          + '</div>';
+      }).join('');
+
+      box.innerHTML = '<div class="sub-grid">' + cards + '</div>';
+      box.querySelectorAll('[data-do]').forEach(function (btn) {
+        btn.onclick = function () { location.hash = '#/student/work/' + btn.dataset.do; };
+      });
+      box.querySelectorAll('[data-view]').forEach(function (btn) {
+        btn.onclick = function () { location.hash = '#/student/work/' + btn.dataset.view; };
+      });
+      refreshFX(box);
+    }
+
+    view.querySelectorAll('#stu-status-chips .chip').forEach(function (ch) {
+      ch.onclick = function () {
+        stFilter = ch.dataset.sf;
+        view.querySelectorAll('#stu-status-chips .chip').forEach(function (x) {
+          x.classList.toggle('active', x === ch);
+        });
+        renderCards();
+      };
     });
-    view.querySelectorAll('[data-view]').forEach(function (btn) {
-      btn.onclick = function () { location.hash = '#/student/work/' + btn.dataset.view; };
-    });
+
+    renderCards();
   }
 
   /* -------------------------------------------------- 答题页 */
   function pageWork(view, user, assignmentId) {
     var a = Store.getAssignment(assignmentId);
-    if (!a) { view.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><h4>题目不存在</h4></div></div></div>'; return; }
+    if (!a) {
+      renderNotFound(currentPath(), '题目不存在或已被移除', '请返回作业列表选择有效题目。');
+      return;
+    }
     if (a.className !== user.className) {
-      view.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><h4>该题目不属于你的班级</h4><p>题目面向 ' + esc(a.className) + '</p></div></div></div>';
+      renderForbidden(null, '该题目面向「' + a.className + '」开放，当前账号所属班级为「' + (user.className || '未分配') + '」。', currentPath());
       return;
     }
 
     var isExam = a.type === 'exam';
+    var submitKey = user.id + ':' + a.id;
+    var myMountToken = ++workMountSeq;
     var sub = Store.findSubmission(a.id, user.id);
-    setCrumb('<b>' + (isExam ? '考试查看' : '作业查看') + '</b> / ' + esc(a.title));
+    var pending = !sub ? (pendingSubmits[submitKey] || null) : null;
+    var savedDraft = (!sub && !pending) ? loadDraft(user.id, a.id) : null;
+    var rememberedLang = (!sub && !pending) ? getLastLang(user.id) : '';
+    var defaultCode = a.starterCode || starterFor(a.language);
+    var currentLang = sub
+      ? (sub.language || a.language)
+      : pending
+        ? pending.language
+        : (savedDraft && savedDraft.language)
+          ? savedDraft.language
+          : (rememberedLang || a.language || 'c');
+    var initialCode = sub
+      ? sub.code
+      : pending
+        ? pending.code
+        : (savedDraft && typeof savedDraft.code === 'string')
+          ? savedDraft.code
+          : (currentLang === a.language ? defaultCode : starterFor(currentLang));
+    var lastAutoStarter = (currentLang === a.language) ? defaultCode : starterFor(currentLang);
 
-    var startAt = sub ? sub.submittedAt - (sub.elapsed || 0) * 1000 : Date.now();
+    var startAt = sub ? sub.submittedAt - (sub.elapsed || 0) * 1000 : (pending ? pending.startAt : Date.now());
     var remain = isExam && a.duration ? Math.max(0, Math.round((startAt + a.duration * 60000 - Date.now()) / 1000)) : 0;
 
+    function buildLangTipText() {
+      if (!savedDraft && !pending && rememberedLang && currentLang === rememberedLang && currentLang !== a.language) {
+        return '已沿用上次语言：' + langName(currentLang) + '（题目推荐：' + langName(a.language) + '）';
+      }
+      if (currentLang !== a.language) {
+        return '当前语言：' + langName(currentLang) + '（题目推荐：' + langName(a.language) + '）';
+      }
+      return '题目推荐语言：' + langName(a.language);
+    }
+
+    var isLocked = !!sub || !!pending;
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>' + esc(a.title) + '</h2>'
-      + '<p>' + esc(a.className) + ' · ' + langName(a.language) + ' · 满分 ' + a.totalScore + ' 分</p></div>'
-      + '<div class="actions">'
-      + (isExam && !sub && a.duration ? '<span class="timer" id="timer">--:--</span>' : '')
-      + '<button class="btn btn-ghost" id="back">返回</button></div></div>'
+      + pageHeadHTML((isExam ? '限时考试' : '编程实验') + ' · ' + langName(a.language), a.title,
+          a.className + ' · 满分 ' + a.totalScore + ' 分 · 截止 ' + fmtTime(a.deadline),
+          (isExam && !sub && a.duration ? '<span class="timer" id="timer">--:--</span>' : '')
+          + '<button class="btn btn-ghost" id="back" type="button">← 返回列表</button>')
       + '<div class="work-grid">'
       + '  <div>'
-      + '    <div class="card"><div class="card-head"><h3>题目要求</h3><span class="sub">截止 ' + fmtTime(a.deadline) + '</span></div>'
+      + '    <div class="card"><div class="card-head"><h3>题目要求</h3></div>'
       + '      <div class="card-body"><div class="problem">' + esc(a.description) + '</div></div></div>'
-      + '    <div class="card"><div class="card-head"><h3>编写代码</h3>'
-      + (sub ? '<span class="badge ok dot">已提交</span>' : '<span class="sub">提交后系统自动编译运行并判分</span>')
+      + '    <div class="card"><div class="card-head"><h3>代码编辑</h3>'
+      + (sub ? '<span class="badge ok dot">已提交</span>'
+          : pending ? '<span class="badge info dot" id="work-lang-tip">判题进行中，已锁定作答</span>'
+          : '<span class="sub" id="work-lang-tip">' + esc(buildLangTipText()) + '</span>')
       + '      </div><div class="card-body">'
-      + editorHTML(sub ? sub.code : (a.starterCode || starterFor(a.language)), a.language, !!sub)
+      + editorHTML(initialCode, currentLang, !!sub)
       + '      </div>'
-      + '      <div class="card-body" style="padding-top:0"><div class="row">'
-      + '        <button class="btn btn-primary" id="submit"' + (sub ? ' disabled' : '') + '>' + (sub ? '已提交' : '提交并评分') + '</button>'
-      + '        <span class="muted" style="font-size:12px">Ctrl + Enter 快捷提交</span>'
+      + '      <div class="card-body" style="padding-top:0"><div class="row wrap">'
+      + '        <button class="btn btn-primary" id="submit" type="button"' + (isLocked ? ' disabled' : '') + '>' + (sub ? '已提交' : (pending ? '判题中…' : '提交并评分 →')) + '</button>'
+      + (!sub ? '<button class="btn btn-ghost" id="save-draft" type="button"' + (pending ? ' disabled' : '') + '>保存草稿</button>' : '')
+      + '        <span class="sub">Ctrl + S 存草稿 · Ctrl + Enter 快捷提交</span>'
       + '      </div></div>'
       + '    </div>'
       + '  </div>'
-      + '  <div id="result-panel">' + (sub ? resultPanelHTML(sub, a) : emptyResultHTML()) + '</div>'
+      + '  <div id="result-panel">'
+      + (sub ? resultPanelHTML(sub, a)
+          : pending ? loadingHTML('正在编译与判分', '系统正在运行测试并逐行比对标准输出，请稍候…')
+          : emptyResultHTML())
+      + '  </div>'
       + '</div>';
 
+    var ta = view.querySelector('#code');
+    var syncGutter = setupEditor(view, ta);
+    mountChat(view, user, a);
+
+    var draftStatusEl = view.querySelector('#draft-status');
+    var resetDraftBtn = view.querySelector('#reset-draft');
+    var langSelect = view.querySelector('#editor-lang');
+    var langTipEl = view.querySelector('#work-lang-tip');
+    var fileLabel = view.querySelector('.editor-bar .file');
+    var saveBtn = view.querySelector('#save-draft');
+    var submitBtn = view.querySelector('#submit');
+    var saveDraftTimer = null;
+    var draftDirty = false;
+    var submitting = !!pending;
+    var submittedDone = !!sub;
+
+    function isStillMounted() {
+      return activeWorkMount && activeWorkMount.token === myMountToken && activeWorkMount.key === submitKey;
+    }
+
+    function updateDraftUI(text, saved) {
+      if (!draftStatusEl) return;
+      draftStatusEl.textContent = text || '';
+      draftStatusEl.classList.toggle('is-saved', !!saved);
+    }
+
+    function updateLangTip() {
+      if (langTipEl) langTipEl.textContent = buildLangTipText();
+    }
+
+    function applyPendingLockUI(codeText, langCode) {
+      submitting = true;
+      currentLang = langCode;
+      ta.value = codeText;
+      ta.readOnly = true;
+      syncGutter();
+      if (langSelect) { langSelect.value = langCode; langSelect.disabled = true; }
+      if (fileLabel) fileLabel.textContent = langFile(langCode);
+      if (saveBtn) saveBtn.disabled = true;
+      if (resetDraftBtn) resetDraftBtn.disabled = true;
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '判题中…'; }
+      if (langTipEl) { langTipEl.className = 'badge info dot'; langTipEl.textContent = '判题进行中，已锁定作答'; }
+      updateDraftUI('正在判题（已锁定）', false);
+    }
+
+    function applySubmittedUI(rec) {
+      submittedDone = true;
+      submitting = false;
+      ta.readOnly = true;
+      if (langSelect) langSelect.disabled = true;
+      var rp = view.querySelector('#result-panel');
+      if (rp) {
+        rp.innerHTML = resultPanelHTML(rec, a);
+        refreshFX(rp);
+      }
+      if (saveBtn && saveBtn.parentNode) saveBtn.remove();
+      if (resetDraftBtn) resetDraftBtn.hidden = true;
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '已提交'; }
+      if (langTipEl) { langTipEl.className = 'badge ok dot'; langTipEl.textContent = '已提交'; }
+      updateDraftUI('已提交并锁定', true);
+      var t = view.querySelector('#timer');
+      if (t) t.remove();
+    }
+
+    function applySubmitFailedUI(savedSnap) {
+      submitting = false;
+      ta.readOnly = false;
+      if (langSelect) langSelect.disabled = false;
+      if (saveBtn) saveBtn.disabled = false;
+      if (resetDraftBtn) { resetDraftBtn.disabled = false; resetDraftBtn.hidden = false; }
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '提交并评分 →'; }
+      if (langTipEl) {
+        langTipEl.className = 'sub';
+        langTipEl.textContent = buildLangTipText();
+      }
+      updateDraftUI('判题失败，草稿已保留 · ' + fmtClock(savedSnap && savedSnap.savedAt), true);
+      var rp = view.querySelector('#result-panel');
+      if (rp) { rp.innerHTML = emptyResultHTML(); refreshFX(rp); }
+    }
+
+    activeWorkMount = {
+      key: submitKey,
+      token: myMountToken,
+      onSubmitted: applySubmittedUI,
+      onFailed: applySubmitFailedUI
+    };
+
+    function persistDraft(manual) {
+      if (submittedDone || submitting) return;
+      if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
+      var rec = saveDraft(user.id, a.id, { code: ta.value, language: currentLang });
+      draftDirty = false;
+      updateDraftUI((manual ? '草稿已保存 · ' : '草稿已自动保存 · ') + fmtClock(rec.savedAt), true);
+      if (resetDraftBtn) resetDraftBtn.hidden = false;
+      if (manual) toast('草稿已保存到本地（' + fmtClock(rec.savedAt) + '）', 'ok');
+    }
+
+    function flushPendingDraft() {
+      if (submittedDone || submitting || !draftDirty) return;
+      if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
+      saveDraft(user.id, a.id, { code: ta.value, language: currentLang });
+      draftDirty = false;
+    }
+
     view.querySelector('#back').onclick = function () {
+      flushPendingDraft();
       location.hash = '#/' + (isExam ? 'student/exam' : 'student/homework');
     };
 
-    var ta = view.querySelector('#code');
-    setupEditor(view, ta);
-    mountChat(view, user, a);
-
     if (!sub) {
-      view.querySelector('#submit').onclick = doSubmit;
-      ta.addEventListener('keydown', function (e) {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); doSubmit(); }
+      if (pending) {
+        applyPendingLockUI(pending.code, pending.language);
+      } else if (savedDraft) {
+        updateDraftUI('已恢复本地草稿 · ' + fmtClock(savedDraft.savedAt), true);
+        if (resetDraftBtn) resetDraftBtn.hidden = false;
+      } else {
+        updateDraftUI('自动保存已开启', false);
+      }
+
+      ta.addEventListener('input', function () {
+        if (submittedDone || submitting) return;
+        draftDirty = true;
+        updateDraftUI('正在编辑…', false);
+        if (saveDraftTimer) clearTimeout(saveDraftTimer);
+        saveDraftTimer = setTimeout(function () { persistDraft(false); }, 800);
       });
-      if (isExam && a.duration) startTimer(remain);
+
+      if (saveBtn) saveBtn.onclick = function () { persistDraft(true); };
+
+      if (langSelect) {
+        langSelect.onchange = function () {
+          if (submittedDone || submitting) return;
+          var nextLang = langSelect.value;
+          var prevStarter = lastAutoStarter;
+          currentLang = nextLang;
+          setLastLang(user.id, currentLang);
+          if (fileLabel) fileLabel.textContent = langFile(currentLang);
+          var nextStarter = (currentLang === a.language) ? defaultCode : starterFor(currentLang);
+          if (!ta.value.trim() || ta.value === prevStarter) {
+            ta.value = nextStarter;
+            syncGutter();
+          }
+          lastAutoStarter = nextStarter;
+          updateLangTip();
+          persistDraft(false);
+          toast('已切换并记住语言：' + langName(currentLang), 'ok');
+        };
+      }
+
+      if (resetDraftBtn) {
+        resetDraftBtn.onclick = function () {
+          if (submittedDone || submitting) return;
+          confirmBox('确定清空本地草稿并恢复题目初始代码模板吗？', '恢复模板').then(function (ok) {
+            if (!ok || !isStillMounted() || submittedDone || submitting) return;
+            if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
+            draftDirty = false;
+            clearDraft(user.id, a.id);
+            savedDraft = null;
+            currentLang = a.language;
+            if (langSelect) langSelect.value = currentLang;
+            if (fileLabel) fileLabel.textContent = langFile(currentLang);
+            ta.value = defaultCode;
+            lastAutoStarter = defaultCode;
+            syncGutter();
+            updateLangTip();
+            resetDraftBtn.hidden = true;
+            updateDraftUI('已恢复初始模板', false);
+            toast('已清除本地草稿并恢复模板', 'ok');
+          });
+        };
+      }
+
+      if (submitBtn) submitBtn.onclick = requestSubmit;
+      ta.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); requestSubmit(); }
+      });
+
+      function onDocKey(e) {
+        if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+          e.preventDefault();
+          persistDraft(true);
+        }
+      }
+      function onBeforeLeave() { flushPendingDraft(); }
+      document.addEventListener('keydown', onDocKey);
+      window.addEventListener('pagehide', onBeforeLeave);
+      window.addEventListener('beforeunload', onBeforeLeave);
+      window.addEventListener('hashchange', function cleanKey() {
+        flushPendingDraft();
+        if (activeWorkMount && activeWorkMount.token === myMountToken) activeWorkMount = null;
+        document.removeEventListener('keydown', onDocKey);
+        window.removeEventListener('pagehide', onBeforeLeave);
+        window.removeEventListener('beforeunload', onBeforeLeave);
+        if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
+        window.removeEventListener('hashchange', cleanKey);
+      });
+
+      if (isExam && a.duration && !pending) startTimer(remain);
     }
 
-    function doSubmit() {
-      var code = ta.value;
-      if (!code.trim()) { toast('请先编写代码再提交', 'err'); return; }
-      var btn = view.querySelector('#submit');
-      btn.disabled = true;
-      btn.textContent = '判题中…';
+    function requestSubmit() {
+      if (submittedDone || submitting || pendingSubmits[submitKey]) return;
+      var snapCode = ta.value;
+      var snapLang = currentLang;
+      if (!snapCode.trim()) { toast('请先编写代码再提交', 'err'); return; }
+      var lineCnt = snapCode.split('\n').length;
+      var charCnt = snapCode.length;
+      var langWarn = snapLang !== a.language
+        ? '注意：题目推荐语言为 ' + langName(a.language) + '，当前编辑器选择为 ' + langName(snapLang) + '。'
+        : '';
+      var msg = langWarn + '确定提交《' + a.title + '》（' + langName(snapLang) + '，共 ' + lineCnt + ' 行 / ' + charCnt + ' 字符）并立即评分吗？提交后将锁定作答并写入学习轨迹。';
+      confirmBox(msg, '确认提交').then(function (ok) {
+        if (ok && isStillMounted()) doSubmit(snapCode, snapLang);
+      });
+    }
+
+    function doSubmit(forcedCode, forcedLang) {
+      if (submittedDone || submitting || pendingSubmits[submitKey] || Store.findSubmission(a.id, user.id)) return;
+      var submitCode = (typeof forcedCode === 'string') ? forcedCode : ta.value;
+      var submitLang = forcedLang || currentLang;
+      if (!submitCode.trim()) { toast('请先编写代码再提交', 'err'); return; }
+
+      // 先落盘草稿快照再锁定界面：判题成功会清除草稿；判题失败或中途刷新，最后一段代码 100% 不丢失
+      if (saveDraftTimer) { clearTimeout(saveDraftTimer); saveDraftTimer = null; }
+      draftDirty = false;
+      var preSnap = saveDraft(user.id, a.id, { code: submitCode, language: submitLang });
+
+      applyPendingLockUI(submitCode, submitLang);
       var panel = view.querySelector('#result-panel');
-      panel.innerHTML = '<div class="card"><div class="card-body"><div class="empty"><div class="ic">…</div>'
-        + '<h4>正在编译运行</h4><p>系统正在比对输出结果，请稍候</p></div></div></div>';
+      if (panel) {
+        panel.innerHTML = loadingHTML('正在编译与判分', '系统正在运行测试并逐行比对标准输出，请稍候…');
+        refreshFX(panel);
+      }
 
       var elapsed = Math.round((Date.now() - startAt) / 1000);
+      var entry = {
+        key: submitKey,
+        epoch: pendingEpoch,
+        userId: user.id,
+        assignmentId: a.id,
+        code: submitCode,
+        language: submitLang,
+        startAt: startAt
+      };
+      pendingSubmits[submitKey] = entry;
+
       Judge.run({
-        code: code, language: a.language,
+        code: submitCode, language: submitLang,
         expectedOutput: a.expectedOutput, totalScore: a.totalScore
       }).then(function (res) {
-        Store.addEvent({ type: 'submit', assignmentId: a.id, payload: { score: res.score } });
-        var rec = Store.addSubmission({
-          assignmentId: a.id, studentId: user.id, language: a.language,
-          code: code, submittedAt: Date.now(), elapsed: elapsed,
-          score: res.score, max: res.max, status: res.status, judge: res
-        });
+        // 若期间已重置数据、退出登录或请求已过期，直接丢弃，防止污染数据
+        if (entry.epoch !== pendingEpoch || pendingSubmits[submitKey] !== entry) return;
+        delete pendingSubmits[submitKey];
+
+        // 幂等保护：同一学生同一题目仅记录一次提交事件与答卷
+        var existing = Store.findSubmission(a.id, user.id);
+        var rec = existing;
+        if (!existing) {
+          Store.addEvent({ type: 'submit', studentId: user.id, assignmentId: a.id, payload: { score: res.score } });
+          rec = Store.addSubmission({
+            assignmentId: a.id, studentId: user.id, language: submitLang,
+            code: submitCode, submittedAt: Date.now(), elapsed: elapsed,
+            score: res.score, max: res.max, status: res.status, judge: res
+          });
+        }
+        clearDraft(user.id, a.id);
         if (timerId) { clearInterval(timerId); timerId = null; }
-        view.querySelector('#result-panel').innerHTML = resultPanelHTML(rec, a);
-        btn.textContent = '已提交';
-        toast('提交成功，得分 ' + res.score + ' 分', res.score >= res.max ? 'ok' : '');
-        setCrumb('<b>' + (isExam ? '考试查看' : '作业查看') + '</b> / ' + esc(a.title));
-        var t = view.querySelector('#timer');
-        if (t) t.remove();
+
+        // 仅当当前挂载页面正好是本题（支持中途切走后又切回本题），才更新 DOM；绝不串写到其他题目页面
+        if (activeWorkMount && activeWorkMount.key === submitKey) {
+          activeWorkMount.onSubmitted(rec);
+          toast('提交成功，得分 ' + rec.score + ' 分', rec.score >= rec.max ? 'ok' : '');
+        } else {
+          toast('《' + a.title + '》判分完成，得分 ' + rec.score + ' 分', rec.score >= rec.max ? 'ok' : '');
+        }
+      }, function (err) {
+        if (entry.epoch !== pendingEpoch || pendingSubmits[submitKey] !== entry) return;
+        delete pendingSubmits[submitKey];
+
+        // 判题失败时确保最终编辑代码保留在本地草稿，刷新后可完整恢复
+        var failSnap = saveDraft(user.id, a.id, { code: submitCode, language: submitLang }) || preSnap;
+        if (activeWorkMount && activeWorkMount.key === submitKey) {
+          activeWorkMount.onFailed(failSnap);
+        }
+        toast('《' + a.title + '》判题失败：' + (err && err.message ? err.message : '请稍后重试（代码已保留在本地草稿）'), 'err');
       });
     }
 
@@ -871,17 +2615,28 @@
   }
 
   function editorHTML(value, lang, readonly) {
+    var langCtrl = readonly
+      ? '<span class="lang-chip">' + langName(lang) + '</span>'
+      : '<select class="editor-lang-select" id="editor-lang" aria-label="编程语言">'
+        + ['c', 'cpp', 'java', 'python'].map(function (k) {
+            return '<option value="' + k + '"' + (k === lang ? ' selected' : '') + '>' + langName(k) + '</option>';
+          }).join('')
+        + '</select>';
     return '<div class="editor">'
       + '  <div class="editor-bar">'
       + '    <div class="dot3"><i></i><i></i><i></i></div>'
       + '    <span class="file">' + langFile(lang) + '</span>'
-      + '    <div class="right"><span class="lang-chip">' + langName(lang) + '</span></div>'
+      + '    <div class="right">' + langCtrl + '</div>'
       + '  </div>'
       + '  <div class="editor-body">'
       + '    <div class="gutter" id="gutter"></div>'
       + '    <textarea id="code" spellcheck="false"' + (readonly ? ' readonly' : '') + '>' + esc(value) + '</textarea>'
       + '  </div>'
-      + '  <div class="editor-foot"><span class="hint">Tab 缩进 4 空格' + (readonly ? ' · 已提交，不可修改' : ' · Ctrl + Enter 提交') + '</span></div>'
+      + '  <div class="editor-foot">'
+      + '    <span class="hint">Tab 缩进 4 空格' + (readonly ? ' · 已提交' : ' · Ctrl + S 存草稿 · Ctrl + Enter 提交') + '</span>'
+      + '    <span class="draft-status" id="draft-status"></span>'
+      + (!readonly ? '<button type="button" class="editor-foot-btn" id="reset-draft" hidden>恢复模板</button>' : '')
+      + '  </div>'
       + '</div>';
   }
 
@@ -905,35 +2660,35 @@
         sync();
       }
     });
+    return sync;
   }
 
   function emptyResultHTML() {
     return '<div class="card"><div class="card-head"><h3>评分结果</h3></div>'
       + '<div class="card-body"><div class="empty"><div class="ic">分</div>'
-      + '<h4>还没有提交</h4><p>提交代码后，这里会显示得分、扣分明细与输出对比</p></div></div></div>';
+      + '<h4>等待提交</h4><p>提交代码后自动展示环形评分、扣分明细与输出对比</p></div></div></div>';
   }
 
   function resultPanelHTML(sub, a) {
     var j = sub.judge || { items: [], expected: a.expectedOutput, actual: '' };
     var pass = sub.score >= sub.max;
     return '<div class="card"><div class="card-head"><h3>评分结果</h3>'
-      + '<span class="sub mono">' + (j.durationMs ? '判题耗时 ' + j.durationMs + ' ms' : '') + '</span></div>'
+      + '<span class="sub mono">' + (j.durationMs ? '耗时 ' + j.durationMs + ' ms' : '') + '</span></div>'
       + '<div class="card-body">'
-      + '  <div class="row" style="justify-content:space-between;align-items:flex-end">'
-      + '    <div class="result-score"><span class="num ' + (pass ? 'pass' : 'fail') + '">' + sub.score + '</span>'
-      + '      <span class="max">/ ' + sub.max + '</span></div>'
-      + '    <div>' + (pass ? '<span class="badge ok dot">全部通过</span>' : '<span class="badge bad dot">存在扣分</span>') + '</div>'
+      + '  <div class="row" style="gap:20px;margin-bottom:20px">'
+      + scoreGaugeSVG(sub.score, sub.max)
+      + '    <div>'
+      + '      <div style="margin-bottom:8px">' + (pass ? '<span class="badge ok dot">全部通过</span>' : '<span class="badge bad dot">存在扣分</span>') + '</div>'
+      + '      <div style="font-size:15px;color:var(--text-2);line-height:1.6">'
+      + (pass ? '输出与标准答案完全一致，表现优秀。' : '已定位差异与扣分项，可结合明细复盘。') + '</div>'
+      + '    </div>'
       + '  </div>'
-      + '  <div class="bar ' + (pass ? 'ok' : '') + '" style="margin-top:14px"><i style="width:' + (sub.score / sub.max * 100) + '%"></i></div>'
       + renderJudgeDetail(j)
-      + '  <div class="note" style="margin-top:16px"><div><b>说明：</b>本系统按评分点逐条比对，输出与标准答案完全一致时得满分；'
-      + '存在差异时按扣分细则逐项扣分（细则可在管理端配置，当前为演示规则）。</div></div>'
       + '</div></div>';
   }
 
   /* -------------------------------------------------- 分数查询 */
   function pageScores(view, user) {
-    setCrumb('<b>分数查询</b>');
     var subs = Store.listSubmissions({ studentId: user.id });
     var filter = 'all';
 
@@ -974,12 +2729,12 @@
     var full = subs.filter(function (s) { return s.score >= s.max; }).length;
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>分数查询</h2><p>查看每次提交的得分、扣分明细与输出对比</p></div></div>'
+      + pageHeadHTML('学生空间 · 成绩汇总', '分数查询', '查看每次提交的得分、扣分明细与输出对比')
       + '<div class="stats">'
-      + '  <div class="stat"><div class="k">提交次数</div><div class="v">' + total + '<small>次</small></div></div>'
-      + '  <div class="stat"><div class="k">平均得分</div><div class="v">' + (total ? avg : '—') + '</div></div>'
-      + '  <div class="stat"><div class="k">满分次数</div><div class="v">' + full + '<small>次</small></div></div>'
-      + '  <div class="stat accent"><div class="k">自动判分</div><div class="v">100<small>%</small></div></div>'
+      + statCardHTML('提交次数', total + '<small>次</small>', 'file', false)
+      + statCardHTML('平均得分', (total ? avg : '—'), 'chart', false)
+      + statCardHTML('满分次数', full + '<small>次</small>', 'star', false)
+      + statCardHTML('自动判分', '100<small>%</small>', 'bolt', true)
       + '</div>'
       + '<div class="chips">'
       + '  <button class="chip active" data-f="all">全部</button>'
@@ -1007,25 +2762,25 @@
       title: '成绩详情 · ' + s.score + ' / ' + s.max + ' 分',
       wide: true,
       body: ''
-        + '<div class="row" style="margin-bottom:12px;gap:8px">'
+        + '<div class="row wrap" style="margin-bottom:14px;gap:8px">'
         + '<span class="badge info">' + esc(a ? a.title : '') + '</span>'
         + '<span class="tag-lang">' + langName(s.language) + '</span>'
         + '<span class="badge">' + fmtTime(s.submittedAt) + '</span>'
         + '<span class="badge">用时 ' + fmtDuration(s.elapsed) + '</span>'
         + '</div>'
-        + '<pre style="margin:0 0 16px;background:#0F172A;color:#E2E8F0;padding:14px 16px;border-radius:10px;font-family:var(--mono);font-size:12.5px;line-height:1.7;white-space:pre-wrap;max-height:260px;overflow:auto">' + esc(s.code) + '</pre>'
+        + '<pre style="margin:0 0 18px;background:#0F172A;color:#E2E8F0;padding:16px 18px;border-radius:14px;font-family:var(--mono);font-size:13.5px;line-height:1.75;white-space:pre-wrap;max-height:260px;overflow:auto">' + esc(s.code) + '</pre>'
         + renderJudgeDetail(j),
       footer: '<button class="btn btn-ghost" data-x>关闭</button>'
     });
   }
 
   /* ================================================================
-     学习过程：学生轨迹 / 教师学情
+     学习过程：学生轨迹（含 SVG 雷达图） / 教师学情（含 SVG 雷达图）
      ================================================================ */
   var EVENT_META = {
-    submit: { label: '提交作品', color: 'var(--blue)' },
+    submit: { label: '提交作品', color: 'var(--primary)' },
     rework: { label: '重新修改', color: 'var(--warn)' },
-    chat: { label: '向智能助教提问', color: '#7C3AED' },
+    chat: { label: '向智能助教提问', color: '#8B5CF6' },
     view: { label: '查看反馈', color: 'var(--muted)' }
   };
 
@@ -1071,7 +2826,7 @@
     if (limit) items = items.slice(0, limit);
 
     if (!items.length) {
-      return '<div class="empty"><div class="ic">路</div><h4>还没有学习记录</h4><p>提交作业、向助教提问后，这里会形成你的学习轨迹</p></div>';
+      return '<div class="empty"><div class="ic">路</div><h4>还没有学习记录</h4><p>提交作业或向助教提问后，这里会形成学习轨迹</p></div>';
     }
 
     return '<div class="timeline">' + items.map(function (it) {
@@ -1086,7 +2841,6 @@
   }
 
   function pageTrack(view, user) {
-    setCrumb('<b>学习轨迹</b>');
     var subs = Store.listSubmissions({ studentId: user.id });
     var chats = Store.listChats({ studentId: user.id }).filter(function (c) { return c.role === 'student'; });
     var abs = Store.abilities(user.id);
@@ -1094,25 +2848,23 @@
     var level = Store.abilityLevel(Math.round(abs.reduce(function (n, a) { return n + a.value; }, 0) / abs.length));
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>学习轨迹</h2>'
-      + '<p>平台记录你的提交、迭代与提问，并据此形成能力画像</p></div></div>'
+      + pageHeadHTML('过程成长档案 · ' + (user.className || '信息学部'), '学习轨迹', '记录提交、迭代与提问，实时生成五维能力画像')
       + '<div class="stats">'
-      + '  <div class="stat"><div class="k">提交次数</div><div class="v">' + subs.length + '<small>次</small></div></div>'
-      + '  <div class="stat"><div class="k">提问次数</div><div class="v">' + chats.length + '<small>次</small></div></div>'
-      + '  <div class="stat"><div class="k">平均得分</div><div class="v">' + (subs.length ? avg : '—') + '</div></div>'
-      + '  <div class="stat accent"><div class="k">综合能力档位</div><div class="v">' + (subs.length || chats.length ? level : '—') + '</div></div>'
+      + statCardHTML('提交次数', subs.length + '<small>次</small>', 'file', false)
+      + statCardHTML('提问次数', chats.length + '<small>次</small>', 'route', false)
+      + statCardHTML('平均得分', (subs.length ? avg : '—'), 'star', false)
+      + statCardHTML('综合能力档位', (subs.length || chats.length ? level : '—'), 'bolt', true)
       + '</div>'
       + '<div class="work-grid">'
-      + '  <div class="card"><div class="card-head"><h3>学习时间线</h3><span class="sub">按时间倒序</span></div>'
+      + '  <div class="card"><div class="card-head"><h3>学习时间线</h3></div>'
       + '    <div class="card-body">' + timelineHTML(user.id, 20) + '</div></div>'
-      + '  <div class="card"><div class="card-head"><h3>五维能力画像</h3>'
-      + '    <span class="sub">依据过程数据估算，供教师复核</span></div>'
-      + '    <div class="card-body">' + abilitiesHTML(abs)
-      + '      <div class="note" style="margin-top:16px"><div><b>说明：</b>能力档位由提交、迭代、提问等过程证据估算，'
-      + '      教师可逐条下钻查看证据并调整；作品分数只是其中一项。</div></div>'
+      + '  <div class="card"><div class="card-head"><h3>五维能力画像</h3></div>'
+      + '    <div class="card-body">'
+      + radarSVG(abs, false)
+      + '      <div style="margin-top:20px">' + abilitiesHTML(abs) + '</div>'
       + '    </div></div>'
       + '</div>'
-      + '<div class="card"><div class="card-head"><h3>最近提问</h3><span class="sub">与智能助教的对话会计入过程评价</span></div>'
+      + '<div class="card"><div class="card-head"><h3>最近提问</h3></div>'
       + '  <div class="card-body">' + (chats.length
             ? Store.listChats({ studentId: user.id }).slice(-6).map(function (c) {
                 return '<div class="qa ' + (c.role === 'assistant' ? 'assistant' : '') + '">'
@@ -1123,10 +2875,8 @@
   }
 
   function pageInsight(view, user) {
-    setCrumb('<b>学情分析</b>');
     var classes = Store.classes();
     var current = classes[0];
-    var assignments = Store.listAssignments({ teacherId: user.id });
 
     function renderBody() {
       var students = Store.classStudents(current);
@@ -1146,7 +2896,6 @@
           + '</tr>';
       }).join('');
 
-      // 班级能力均值
       var dims = ['问题定义', '方案设计', '实现与调试', '实验与验证', '表达与反思'];
       var sums = [0, 0, 0, 0, 0], cnt = 0;
       students.forEach(function (s) {
@@ -1159,41 +2908,67 @@
         return { label: d, value: cnt ? Math.round(sums[i] / cnt) : 0 };
       });
 
-      view.querySelector('#insight-body').innerHTML = ''
-        + '<div class="card" style="margin-bottom:18px"><div class="card-head"><h3>班级能力均值</h3>'
+      var bodyEl = view.querySelector('#insight-body');
+      bodyEl.innerHTML = ''
+        + '<div class="card"><div class="card-head"><h3>班级五维能力画像</h3>'
         + '<span class="sub">' + esc(current) + ' · ' + cnt + ' 名学生有过程数据</span></div>'
-        + '<div class="card-body">' + abilitiesHTML(avgDims) + '</div></div>'
-        + '<div class="card"><div class="card-head"><h3>学生过程数据</h3>'
-        + '<span class="sub">提交、提问与能力档位，点击可查看完整轨迹</span></div>'
+        + '<div class="card-body"><div class="insight-visual-grid">'
+        + radarSVG(avgDims, false)
+        + abilitiesHTML(avgDims)
+        + '</div></div></div>'
+        + '<div class="card"><div class="card-head"><h3>学生过程数据</h3></div>'
         + '<div class="card-body tight">' + (students.length
             ? '<div class="table-wrap"><table class="tb"><thead><tr><th>学生</th><th>提交</th><th>提问</th><th>平均分</th><th>能力档位</th><th style="text-align:right">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
             : '<div class="empty"><h4>该班级暂无学生</h4></div>') + '</div></div>';
 
-      view.querySelectorAll('[data-stu]').forEach(function (btn) {
+      bodyEl.querySelectorAll('[data-stu]').forEach(function (btn) {
         btn.onclick = function () {
           var s = Store.userById(btn.dataset.stu);
           var abs = Store.abilities(s.id);
           openModal({
             title: '学习轨迹 · ' + s.name,
             wide: true,
-            body: '<div class="form-section-title">五维能力</div>' + abilitiesHTML(abs)
-              + '<div class="form-section-title" style="margin-top:18px">过程时间线</div>'
+            body: '<div class="insight-visual-grid" style="margin-bottom:22px">'
+              + radarSVG(abs, true)
+              + abilitiesHTML(abs)
+              + '</div>'
+              + '<div class="form-section-title">过程时间线</div>'
               + timelineHTML(s.id, 12),
             footer: '<button class="btn btn-ghost" data-x>关闭</button>'
           });
         };
       });
+
+      refreshFX(bodyEl);
     }
 
+    var classDD = dropdownHTML({
+      id: 'insight-class-dd',
+      align: 'right',
+      triggerHTML: esc(current || '选择班级'),
+      items: classes.map(function (c) {
+        return { value: c, label: c, selected: c === current };
+      })
+    });
+
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>学情分析</h2>'
-      + '<p>从过程数据看班级与个人：谁在真做、卡在哪、能力长在哪</p></div>'
-      + '<div class="actions"><select class="select" id="class-sel" style="min-width:160px">'
-      + classes.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('')
-      + '</select></div></div>'
+      + pageHeadHTML('教师工作台 · 过程洞察', '学情分析', '以过程数据可视化呈现班级与个人五维能力成长', classDD)
       + '<div id="insight-body"></div>';
 
-    view.querySelector('#class-sel').onchange = function () { current = this.value; renderBody(); };
+    bindDropdown(view, 'insight-class-dd', function (val, btn, dd) {
+      current = val;
+      var lbl = dd.querySelector('[data-dd-label]');
+      if (lbl) lbl.textContent = val;
+      dd.querySelectorAll('.dropdown-item').forEach(function (it) {
+        var sel = it.dataset.ddVal === val;
+        it.classList.toggle('is-selected', sel);
+        var ck = it.querySelector('.check');
+        if (sel && !ck) it.insertAdjacentHTML('beforeend', '<span class="check">&#10003;</span>');
+        else if (!sel && ck) ck.remove();
+      });
+      renderBody();
+    });
+
     renderBody();
   }
 
@@ -1201,88 +2976,211 @@
      AI 助教（学生端浮窗）
      ================================================================ */
   var CHAT_REPLIES = [
-    '先把题目要求拆成「输入 / 处理 / 输出」三步，再检查每一步是否都覆盖了边界情况。',
-    '可以先写一个最小可运行版本，跑通后再补边界处理；每次改动后重新提交，系统会记录你的迭代过程。',
-    '报错信息通常在最后一行，先定位到具体行号，再判断是语法问题还是逻辑问题。',
-    '如果你不确定某个写法是否等价，可以先用一组小数据手算一遍，再和程序输出对照。',
-    '这个问题属于「方案设计」维度：试着写下两种可行思路，比较它们的复杂度与可读性。'
+    '先把题目要求拆成「输入 / 处理 / 输出」三步，再检查每一步是否覆盖边界情况。',
+    '可以先写一个最小可运行版本，跑通后再补边界处理；每次迭代都会记入学习过程。',
+    '报错信息通常在最后一行，先定位具体行号，再判断是语法问题还是逻辑问题。',
+    '如果不确定某个写法是否等价，可以先用小数据手算一遍，再和程序输出对照。',
+    '这个问题属于「方案设计」维度：试着比较两种思路的复杂度与可读性。'
   ];
 
+  function buildChatReply(text, assignment) {
+    var lang = langName(assignment && assignment.language);
+    if (text.indexOf('思路') !== -1 || text.indexOf('怎么写') !== -1) {
+      return '建议按三步推进：1）对照题目确认 ' + lang + ' 的输入与精确输出格式；2）先写出最小可运行主干逻辑；3）再用样例核对结果与标点换行。';
+    }
+    if (text.indexOf('报错') !== -1 || text.indexOf('不一致') !== -1 || text.indexOf('输出') !== -1 || text.indexOf('格式') !== -1) {
+      return '排查 ' + lang + ' 输出差异时重点看三处：1）大小写与中英文标点空格；2）末尾是否多了空行或缺少换行；3）变量初值与循环边界是否多算/漏算一次。';
+    }
+    if (text.indexOf('边界') !== -1 || text.indexOf('特殊') !== -1) {
+      return '检查边界条件可以优先构造三类小样例：极小值/空输入、重复或全相等数据、以及临界最大值，手算预期输出再和程序结果逐行比对。';
+    }
+    return CHAT_REPLIES[Math.floor(Math.random() * CHAT_REPLIES.length)];
+  }
+
   function mountChat(view, user, assignment) {
+    var sparkleSVG = '<svg class="chat-trigger-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<path d="M12 3l1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7L12 3z"/>'
+      + '<path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"/>'
+      + '</svg>';
+
+    var editorRight = view.querySelector('.editor-bar .right');
+    var trigger = document.createElement('button');
+    trigger.className = 'chat-trigger magnetic';
+    trigger.id = 'chat-fab';
+    trigger.type = 'button';
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', 'chat-panel');
+    trigger.innerHTML = sparkleSVG + '<span>AI 助教</span><span class="chat-trigger-count" id="chat-count" hidden></span>';
+
+    if (editorRight) {
+      editorRight.appendChild(trigger);
+    }
+
     var wrap = document.createElement('div');
     wrap.className = 'chat-wrap';
     wrap.innerHTML = ''
-      + '<button class="chat-fab" id="chat-fab">AI 助教</button>'
       + '<div class="chat-panel" id="chat-panel" hidden>'
-      + '  <div class="chat-head"><b>智能助教</b><span>提问会记入学习过程</span>'
-      + '    <div class="x" id="chat-close">&times;</div></div>'
+      + '  <div class="chat-head">'
+      + '    <div class="chat-head-ic">' + sparkleSVG + '</div>'
+      + '    <div class="chat-head-meta"><b>智能助教</b><span>提问自动计入学习过程</span></div>'
+      + '    <div class="x" id="chat-close" title="关闭">&times;</div>'
+      + '  </div>'
       + '  <div class="chat-body" id="chat-body"></div>'
-      + '  <div class="chat-input"><input class="input" id="chat-text" placeholder="描述你卡住的地方…">'
-      + '  <button class="btn btn-primary btn-sm" id="chat-send">发送</button></div>'
+      + '  <div class="chat-chips" id="chat-chips">'
+      + '    <button class="chat-chip" type="button" data-q="这道题该怎么理清解题思路？">理清解题思路</button>'
+      + '    <button class="chat-chip" type="button" data-q="我的代码输出和预期不一致，怎么排查报错原因？">排查报错原因</button>'
+      + '    <button class="chat-chip" type="button" data-q="这道题需要重点检查哪些边界条件？">检查边界条件</button>'
+      + '  </div>'
+      + '  <div class="chat-input">'
+      + '    <input class="input" id="chat-text" placeholder="描述你遇到的问题…">'
+      + '    <button class="btn btn-primary btn-sm" id="chat-send" type="button">发送</button>'
+      + '  </div>'
       + '</div>';
     view.appendChild(wrap);
 
+    var panel = wrap.querySelector('#chat-panel');
     var body = wrap.querySelector('#chat-body');
     var input = wrap.querySelector('#chat-text');
+    var countBadge = trigger.querySelector('#chat-count');
+    var panelGlassAttached = false;
+    var isOpen = false;
 
-    function render() {
+    function syncCount(msgs) {
+      if (!countBadge) return;
+      var qCnt = msgs.filter(function (m) { return m.role === 'student'; }).length;
+      countBadge.textContent = String(qCnt);
+      countBadge.hidden = qCnt <= 0;
+    }
+
+    function renderChat() {
       var msgs = Store.listChats({ studentId: user.id, assignmentId: assignment.id });
+      syncCount(msgs);
       body.innerHTML = msgs.length
         ? msgs.map(function (m) {
             return '<div class="msg ' + (m.role === 'assistant' ? 'ai' : 'me') + '">' + esc(m.text) + '</div>';
           }).join('')
-        : '<div class="chat-empty">遇到问题可以直接问，我会引导你定位，而不是直接给答案。</div>';
+        : '<div class="chat-empty">卡壳了可以直接点下方快捷问题，或输入报错与思路疑问，我会引导你一步步定位问题。</div>';
       body.scrollTop = body.scrollHeight;
+    }
+
+    function positionPanel() {
+      if (!isOpen) return;
+      var pw = Math.min(382, window.innerWidth - 32);
+      if (window.innerWidth >= 1060) {
+        // 宽屏停靠在代码编辑器右侧（不遮挡代码与顶栏「AI 助教」按钮，也不与右下角回到顶部重叠）
+        panel.style.top = 'auto';
+        panel.style.bottom = '86px';
+        panel.style.right = '28px';
+        panel.style.height = Math.min(480, Math.max(340, window.innerHeight - 190)) + 'px';
+        return;
+      }
+      var rect = trigger.getBoundingClientRect();
+      var availBelow = window.innerHeight - rect.bottom - 26;
+      var ph = Math.min(460, Math.max(300, availBelow));
+      var right = Math.max(16, Math.min(window.innerWidth - pw - 16, window.innerWidth - rect.right));
+      var top = rect.bottom + 10;
+      if (top + ph > window.innerHeight - 16) {
+        top = Math.max(92, window.innerHeight - ph - 16);
+      }
+      panel.style.bottom = 'auto';
+      panel.style.top = Math.round(top) + 'px';
+      panel.style.right = Math.round(right) + 'px';
+      panel.style.height = Math.round(ph) + 'px';
+    }
+
+    function sendText(raw) {
+      var text = (raw || '').trim();
+      if (!text) return;
+      Store.addChat({ text: text, role: 'student', assignmentId: assignment.id });
+      Store.addEvent({ type: 'chat', assignmentId: assignment.id, payload: { q: text } });
+      renderChat();
+      setTimeout(function () {
+        var reply = buildChatReply(text, assignment);
+        Store.addChat({ text: reply, role: 'assistant', assignmentId: assignment.id });
+        renderChat();
+      }, 480);
     }
 
     function send() {
       var text = input.value.trim();
       if (!text) return;
-      Store.addChat({ text: text, role: 'student', assignmentId: assignment.id });
-      Store.addEvent({ type: 'chat', assignmentId: assignment.id, payload: { q: text } });
       input.value = '';
-      render();
-      setTimeout(function () {
-        var reply = CHAT_REPLIES[Math.floor(Math.random() * CHAT_REPLIES.length)];
-        Store.addChat({ text: reply, role: 'assistant', assignmentId: assignment.id });
-        render();
-      }, 600);
+      sendText(text);
     }
-
-    var panel = wrap.querySelector('#chat-panel');
 
     function setOpen(open) {
-      panel.hidden = !open;
-      // 兼容样式表里 display:flex 覆盖 hidden 的情况
-      panel.style.display = open ? 'flex' : 'none';
-      if (open) render();
+      isOpen = !!open;
+      panel.hidden = !isOpen;
+      panel.style.display = isOpen ? 'flex' : 'none';
+      trigger.classList.toggle('is-open', isOpen);
+      trigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      if (isOpen) {
+        renderChat();
+        positionPanel();
+        if (window.LiquidGlass && !panelGlassAttached) {
+          panelGlassAttached = true;
+          LiquidGlass.attach(panel, {
+            radius: 22,
+            refraction: 0.56,
+            magnification: 1.03,
+            thickness: 20,
+            curvature: 1.8,
+            blur: 10,
+            opacity: 0.84,
+            specular: 0.78,
+            dispersion: 0.20,
+            interactive: false
+          });
+        }
+        setTimeout(function () { if (isOpen && input) input.focus(); }, 60);
+      }
     }
 
-    wrap.querySelector('#chat-fab').onclick = function () {
-      setOpen(panel.hidden || panel.style.display === 'none');
-    };
+    function onViewportChange() { positionPanel(); }
+    function onKeyDown(e) { if (e.key === 'Escape' && isOpen) setOpen(false); }
+
+    window.addEventListener('scroll', onViewportChange, { passive: true });
+    window.addEventListener('resize', onViewportChange, { passive: true });
+    document.addEventListener('keydown', onKeyDown);
+
+    window.addEventListener('hashchange', function cleanupChat() {
+      window.removeEventListener('scroll', onViewportChange);
+      window.removeEventListener('resize', onViewportChange);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('hashchange', cleanupChat);
+      if (window.LiquidGlass && panelGlassAttached) LiquidGlass.destroy(panel);
+    });
+
+    trigger.onclick = function () { setOpen(!isOpen); };
     wrap.querySelector('#chat-close').onclick = function (e) {
       e.stopPropagation();
       setOpen(false);
     };
+    wrap.querySelector('#chat-chips').addEventListener('click', function (e) {
+      var chip = e.target.closest('.chat-chip');
+      if (!chip) return;
+      sendText(chip.dataset.q);
+    });
     wrap.querySelector('#chat-send').onclick = send;
     input.addEventListener('keydown', function (e) { if (e.key === 'Enter') send(); });
+
+    syncCount(Store.listChats({ studentId: user.id, assignmentId: assignment.id }));
   }
 
   /* ================================================================
      管理员端
      ================================================================ */
-  function routeAdmin(seg, view, user) {
-    if (seg[1] === 'users') return pageUsers(view, user);
-    if (seg[1] === 'perms') return pagePerms(view, user);
-    if (seg[1] === 'settings') return pageSettings(view, user);
-    view.innerHTML = '';
+  function routeAdmin(seg, view, user, path) {
+    if (seg.length === 2 && seg[1] === 'users') return pageUsers(view, user);
+    if (seg.length === 2 && seg[1] === 'perms') return pagePerms(view, user);
+    if (seg.length === 2 && seg[1] === 'settings') return pageSettings(view, user);
+    renderNotFound(path);
   }
 
   function pageUsers(view, user) {
-    setCrumb('<b>用户管理</b>');
     var keyword = '';
     var roleFilter = '';
+    var roleLabels = { '': '全部角色', student: '学生', teacher: '教师', admin: '管理员' };
 
     function renderTable() {
       var list = Store.listUsers({ keyword: keyword, role: roleFilter });
@@ -1305,8 +3203,8 @@
       }).join('');
 
       view.querySelector('#user-table').innerHTML = list.length
-        ? '<div class="table-wrap"><table class="tb"><thead><tr><th>姓名 / 账号</th><th>学号 / 工号</th><th>角色</th><th>班级 / 职称</th><th>状态</th><th style="text-align:right">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-        : '<div class="empty"><div class="ic">空</div><h4>没有匹配的账号</h4><p>换个关键词或角色筛选试试</p></div>';
+        ? '<div class="table-wrap"><table class="tb"><thead><tr><th>姓名 / 账号</th><th>学号 / 工号</th><th>角色</th><th>班级 / 单位</th><th>状态</th><th style="text-align:right">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        : '<div class="empty"><div class="ic">空</div><h4>没有匹配的账号</h4><p>请调整关键词或角色筛选</p></div>';
 
       bindRows();
     }
@@ -1396,43 +3294,58 @@
       };
     }
 
+    var roleDD = dropdownHTML({
+      id: 'role-filter-dd',
+      triggerHTML: '全部角色',
+      items: [
+        { value: '', label: '全部角色', selected: true },
+        { value: 'student', label: '学生' },
+        { value: 'teacher', label: '教师' },
+        { value: 'admin', label: '管理员' }
+      ]
+    });
+
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>用户管理</h2><p>管理教师与学生的账号、角色与启用状态</p></div>'
-      + '<div class="actions"><button class="btn btn-primary" id="add-user">新增账号</button></div></div>'
+      + pageHeadHTML('系统治理 · 成员目录', '用户管理', '统一管理教师与学生账号、角色及启用状态',
+          '<button class="btn btn-primary" id="add-user">+ 新增账号</button>')
       + '<div class="card"><div class="card-head">'
-      + '  <input class="input" id="kw" placeholder="搜索姓名 / 账号 / 学号" style="max-width:260px">'
-      + '  <select class="select" id="role-filter" style="max-width:140px">'
-      + '    <option value="">全部角色</option><option value="student">学生</option>'
-      + '    <option value="teacher">教师</option><option value="admin">管理员</option></select>'
+      + '  <input class="input" id="kw" placeholder="搜索姓名 / 账号 / 学号" style="max-width:280px">'
+      + roleDD
       + '  <span class="spacer"></span><span class="sub" id="count"></span>'
       + '</div><div class="card-body tight" id="user-table"></div></div>';
 
     view.querySelector('#add-user').onclick = function () { editUser(null); };
     view.querySelector('#kw').oninput = function () { keyword = this.value; renderTable(); };
-    view.querySelector('#role-filter').onchange = function () { roleFilter = this.value; renderTable(); };
+    bindDropdown(view, 'role-filter-dd', function (val, btn, dd) {
+      roleFilter = val;
+      var lbl = dd.querySelector('[data-dd-label]');
+      if (lbl) lbl.textContent = roleLabels[val] || '全部角色';
+      dd.querySelectorAll('.dropdown-item').forEach(function (it) {
+        var sel = it.dataset.ddVal === val;
+        it.classList.toggle('is-selected', sel);
+        var ck = it.querySelector('.check');
+        if (sel && !ck) it.insertAdjacentHTML('beforeend', '<span class="check">&#10003;</span>');
+        else if (!sel && ck) ck.remove();
+      });
+      renderTable();
+    });
+
     renderTable();
     var c = Store.counts();
     view.querySelector('#count').textContent = '共 ' + c.users + ' 个账号（教师 ' + c.teachers + ' · 学生 ' + c.students + '）';
   }
 
   function pagePerms() {
-    setCrumb('<b>权限管理</b>');
     var view = app.querySelector('#view');
-
-    var groups = [
-      { role: 'teacher', label: '教师端', items: ['t.homework.new', 't.exam.new', 't.homework.view', 't.exam.view', 't.insight'] },
-      { role: 'student', label: '学生端', items: ['s.homework', 's.exam', 's.scores', 's.track'] },
-      { role: 'admin', label: '管理员端', items: ['a.users', 'a.perms', 'a.settings'] }
-    ];
     var roles = ['teacher', 'student', 'admin'];
 
     var rows = [];
     ['t.homework.new', 't.exam.new', 't.homework.view', 't.exam.view', 't.insight'].forEach(function (id) {
       rows.push(permRow(id, roles));
     });
-    rows.push('<tr><td colspan="4" style="background:#F8FAFE;font-size:12px;color:var(--muted)">学生端</td></tr>');
+    rows.push('<tr><td colspan="4" style="background:rgba(255,255,255,.32);font-size:13.5px;font-weight:700;color:var(--text-2)">学生端</td></tr>');
     ['s.homework', 's.exam', 's.scores', 's.track'].forEach(function (id) { rows.push(permRow(id, roles)); });
-    rows.push('<tr><td colspan="4" style="background:#F8FAFE;font-size:12px;color:var(--muted)">管理员端</td></tr>');
+    rows.push('<tr><td colspan="4" style="background:rgba(255,255,255,.32);font-size:13.5px;font-weight:700;color:var(--text-2)">管理员端</td></tr>');
     ['a.users', 'a.perms', 'a.settings'].forEach(function (id) { rows.push(permRow(id, roles)); });
 
     function permRow(id, roles) {
@@ -1440,19 +3353,19 @@
         + roles.map(function (r) {
             var checked = Store.can(r, id) ? ' checked' : '';
             var disabled = (r === 'admin' && id === 'a.perms') ? ' disabled' : '';
-            return '<td style="text-align:center"><input type="checkbox" data-role="' + r + '" data-mod="' + id + '"' + checked + disabled + '></td>';
+            return '<td style="text-align:center"><input type="checkbox" style="width:17px;height:17px;accent-color:var(--primary)" data-role="' + r + '" data-mod="' + id + '"' + checked + disabled + '></td>';
           }).join('')
         + '</tr>';
     }
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>权限管理</h2><p>控制各角色可以访问的功能模块，取消勾选后该角色将无法进入对应页面</p></div></div>'
-      + '<div class="note warn" style="margin-bottom:16px"><div><b>提示：</b>「权限管理」自身不允许取消，避免管理员把自己锁在系统外。</div></div>'
-      + '<div class="card"><div class="card-head"><h3>模块权限矩阵</h3><span class="sub">修改后立即生效</span></div>'
+      + pageHeadHTML('系统治理 · 访问控制', '权限管理', '按角色精细配置各功能模块的访问权限')
+      + '<div class="note warn" style="margin-bottom:20px"><div><b>提示：</b>「权限管理」自身不允许取消，避免管理员失去访问权限。</div></div>'
+      + '<div class="card"><div class="card-head"><h3>模块权限矩阵</h3><span class="sub">保存后立即生效</span></div>'
       + '<div class="card-body tight"><div class="table-wrap"><table class="tb"><thead><tr>'
       + '<th>功能模块</th><th style="text-align:center">教师</th><th style="text-align:center">学生</th><th style="text-align:center">管理员</th>'
       + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div></div></div>'
-      + '<div class="row" style="margin-top:16px"><button class="btn btn-primary" id="save-perms">保存权限</button>'
+      + '<div class="row" style="margin-top:20px"><button class="btn btn-primary" id="save-perms">保存权限</button>'
       + '<button class="btn btn-ghost" id="reset-perms">恢复默认</button></div>';
 
     view.querySelector('#save-perms').onclick = function () {
@@ -1474,27 +3387,25 @@
   }
 
   function pageSettings() {
-    setCrumb('<b>系统设置</b>');
     var view = app.querySelector('#view');
     var st = Store.settings();
     var c = Store.counts();
 
     view.innerHTML = ''
-      + '<div class="page-head"><div><h2>系统设置</h2><p>配置判题服务与演示数据</p></div></div>'
+      + pageHeadHTML('系统治理 · 平台参数', '系统设置', '配置远程判题服务接口与演示数据维护')
       + '<div class="stats">'
-      + '  <div class="stat"><div class="k">账号总数</div><div class="v">' + c.users + '</div></div>'
-      + '  <div class="stat"><div class="k">题目总数</div><div class="v">' + c.assignments + '</div></div>'
-      + '  <div class="stat"><div class="k">提交记录</div><div class="v">' + c.submissions + '</div></div>'
-      + '  <div class="stat accent"><div class="k">存储方式</div><div class="v" style="font-size:18px">' + (Store.persistent ? '浏览器本地' : '内存（临时）') + '</div></div>'
+      + statCardHTML('账号总数', c.users, 'users', false)
+      + statCardHTML('题目总数', c.assignments, 'list', false)
+      + statCardHTML('提交记录', c.submissions, 'file', false)
+      + statCardHTML('存储方式', '<span style="font-size:22px">' + (Store.persistent ? '浏览器本地' : '内存') + '</span>', 'gear', true)
       + '</div>'
-      + '<div class="card"><div class="card-head"><h3>判题服务</h3><span class="sub">接入真实编译运行环境</span></div>'
+      + '<div class="card"><div class="card-head"><h3>判题服务</h3></div>'
       + '  <div class="card-body">'
       + '    <div class="field"><label>判题接口地址</label>'
-      + '      <input class="input" id="judge-api" placeholder="例如 http://localhost:8000/api/judge" value="' + esc(st.judgeApi || '') + '">'
-      + '      <div class="form-tip">留空则使用内置的本地演示判题（静态检查 + 输出比对）。接口约定见 README.md。</div></div>'
-      + '    <div class="switch-row" style="margin-bottom:16px">'
+      + '      <input class="input" id="judge-api" placeholder="例如 http://localhost:8000/api/judge（留空使用内置判题）" value="' + esc(st.judgeApi || '') + '"></div>'
+      + '    <div class="switch-row" style="margin-bottom:20px">'
       + '      <input type="checkbox" id="demo-mode"' + (st.demoMode ? ' checked' : '') + '>'
-      + '      <label for="demo-mode" style="margin:0">演示模式（不调用真实判题服务）</label></div>'
+      + '      <label for="demo-mode" style="margin:0">演示模式（不调用远程判题接口）</label></div>'
       + '    <button class="btn btn-primary" id="save-settings">保存设置</button>'
       + '  </div></div>'
       + '<div class="card"><div class="card-head"><h3>数据维护</h3></div><div class="card-body">'
@@ -1502,8 +3413,6 @@
       + '    <button class="btn btn-ghost" id="export-data">导出全部数据（JSON）</button>'
       + '    <button class="btn btn-danger" id="reset-data">重置演示数据</button>'
       + '  </div>'
-      + '  <div class="note" style="margin-top:16px"><div><b>说明：</b>本系统为前端原型，数据保存在浏览器 localStorage 中；'
-      + '  清除浏览器数据或点击「重置演示数据」会恢复到初始状态。</div></div>'
       + '</div></div>';
 
     view.querySelector('#save-settings').onclick = function () {
@@ -1522,10 +3431,12 @@
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
     };
     view.querySelector('#reset-data').onclick = function () {
-      confirmBox('将清空当前所有账号、题目与提交记录，恢复到演示初始状态。确定继续？', '重置').then(function (ok) {
+      confirmBox('将清空当前所有账号、题目、提交记录与本地草稿，恢复到演示初始状态。确定继续？', '重置').then(function (ok) {
         if (!ok) return;
+        clearPendingSubmits();
+        clearAllLocalPrefs();
         Store.resetAll();
-        toast('已重置', 'ok');
+        toast('已重置全部演示数据与本地草稿', 'ok');
         location.hash = '';
         render();
       });
@@ -1535,7 +3446,3 @@
   /* ================================================================ */
   boot();
 })();
-
-
-
-
