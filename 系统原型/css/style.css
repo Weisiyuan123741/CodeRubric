@@ -831,7 +831,9 @@ textarea.code:focus { border-color: #60A5FA; box-shadow: 0 0 0 3px rgba(0, 113, 
 .work-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 22px; align-items: start; }
 .work-grid.has-split { grid-template-columns: minmax(320px, var(--split-left, 56fr)) 14px minmax(280px, var(--split-right, 44fr)); gap: 6px; }
 .work-grid > .card + .card { margin-top: 0; }
-.work-grid + .card { margin-top: 22px; }
+.work-grid + .card,
+.card + .work-grid { margin-top: 22px; }
+#rubric-card-slot { margin: 22px 0; }
 .work-grid > div:last-child { position: sticky; top: 96px; }
 .split-resizer {
   align-self: stretch;
@@ -1807,42 +1809,85 @@ textarea.code:focus { border-color: #60A5FA; box-shadow: 0 0 0 3px rgba(0, 113, 
 .rubric-row.is-pass .rubric-state { color: #15803D; }
 .rubric-row.is-fail .rubric-state { color: #BE123C; }
 
-/* 学习活跃热力图（近 12 周过程评价方块矩阵） */
-.heatmap-wrap { display: grid; gap: 12px; }
-.heatmap-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-.heatmap-stats { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--text-2); }
-.heatmap-stats strong { font-family: var(--mono); color: var(--ink); margin-left: 4px; }
+/* 学习活跃热力图（近 52 周满宽自适应过程评价矩阵） */
+.heatmap-wrap { display: grid; gap: 14px; }
+.heatmap-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.heatmap-stats { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13.5px; color: var(--text-2); }
+.heatmap-stats strong { font-family: var(--mono); color: var(--ink); margin-left: 5px; }
 .heatmap-readout {
   font-size: 12.5px;
   font-family: var(--mono);
   color: var(--primary);
   background: rgba(0, 113, 227, .08);
-  padding: 4px 10px;
+  padding: 5px 12px;
   border-radius: 999px;
 }
-.heatmap-scroll { overflow-x: auto; padding-bottom: 4px; }
-.heatmap-board { display: inline-flex; align-items: flex-start; gap: 8px; }
-.hm-weekdays { display: grid; grid-template-rows: repeat(7, 15px); gap: 5px; font-size: 11px; color: var(--muted); padding-top: 2px; }
-.hm-weekdays span { line-height: 15px; }
-.hm-cols { display: flex; gap: 5px; }
-.hm-col { display: grid; grid-template-rows: repeat(7, 15px); gap: 5px; }
+.heatmap-scroll { overflow-x: auto; padding: 2px 0 4px; }
+.heatmap-board {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 6px;
+  width: 100%;
+  min-width: 760px;
+}
+.hm-months {
+  display: grid;
+  grid-template-columns: repeat(52, minmax(0, 1fr));
+  gap: 4px;
+  height: 18px;
+  align-items: end;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.hm-months span { white-space: nowrap; line-height: 1; }
+.hm-weekdays {
+  display: grid;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.hm-weekdays span { display: flex; align-items: center; justify-content: flex-end; line-height: 1; }
+.hm-cols {
+  display: grid;
+  grid-template-columns: repeat(52, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+}
+.hm-col { display: grid; grid-template-rows: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .hm-cell {
-  width: 15px;
-  height: 15px;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  margin: 0;
+  box-sizing: border-box;
+  display: block;
   border-radius: 4px;
   background: rgba(15, 23, 42, .06);
-  border: 1px solid rgba(15, 23, 42, .04);
+  border: 1px solid rgba(15, 23, 42, .045);
   cursor: pointer;
   transition: transform .14s ease, box-shadow .14s ease;
 }
-.hm-cell:hover { transform: scale(1.24); box-shadow: 0 2px 8px rgba(0, 113, 227, .28); z-index: 2; }
+.hm-cell:hover,
+.hm-cell:focus-visible { transform: scale(1.22); box-shadow: 0 2px 8px rgba(0, 113, 227, .30); outline: 0; position: relative; z-index: 2; }
 .hm-lv-1 { background: #DBEAFE; border-color: rgba(59, 130, 246, .20); }
 .hm-lv-2 { background: #93C5FD; border-color: rgba(37, 99, 235, .24); }
 .hm-lv-3 { background: #3B82F6; border-color: rgba(29, 78, 216, .28); }
 .hm-lv-4 { background: #0071E3; border-color: rgba(0, 86, 179, .36); }
-.heatmap-foot { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); flex-wrap: wrap; gap: 8px; }
+.heatmap-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--muted);
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(15, 23, 42, .05);
+}
 .heatmap-legend { display: inline-flex; align-items: center; gap: 5px; }
-.heatmap-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.heatmap-legend i { width: 13px; height: 13px; border-radius: 3.5px; display: inline-block; }
 
 /* 教师端：成绩分段柱状图 + 学情风险预警看板 */
 .insight-top-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 20px; align-items: stretch; margin-bottom: 22px; }

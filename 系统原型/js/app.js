@@ -3998,12 +3998,22 @@
     var today = new Date();
     today.setHours(0, 0, 0, 0);
     var todayDow = (today.getDay() + 6) % 7; // 0 = 周一 .. 6 = 周日
-    var weeks = 12;
+    var weeks = 52;
     var endWeekStart = new Date(today.getTime() - todayDow * 86400000);
     var start = new Date(endWeekStart.getTime() - (weeks - 1) * 7 * 86400000);
     var activeDays = 0, totalActs = 0;
     var colsHTML = '';
+    var monthsHTML = '';
+    var lastMonth = -1, lastLabelW = -4;
     for (var w = 0; w < weeks; w++) {
+      var weekDate = new Date(start.getTime() + w * 7 * 86400000);
+      var mNum = weekDate.getMonth() + 1;
+      if (mNum !== lastMonth && (w - lastLabelW >= 3) && (w <= weeks - 2)) {
+        var span = Math.min(3, weeks - w);
+        monthsHTML += '<span style="grid-column:' + (w + 1) + ' / span ' + span + '">' + mNum + '月</span>';
+        lastMonth = mNum;
+        lastLabelW = w;
+      }
       var cells = '';
       for (var d = 0; d < 7; d++) {
         var cur = new Date(start.getTime() + (w * 7 + d) * 86400000);
@@ -4018,23 +4028,25 @@
         var tip = key + ' · ' + (info.total
           ? (info.total + ' 次过程活动（提交 ' + info.sub + ' / 提问 ' + info.chat + ' / 其他 ' + info.evt + '）')
           : '无过程记录');
-        cells += '<button type="button" class="hm-cell hm-lv-' + lv + '" data-hm-tip="' + esc(tip) + '" title="' + esc(tip) + '" aria-label="' + esc(tip) + '"></button>';
+        cells += '<span class="hm-cell hm-lv-' + lv + '" data-hm-tip="' + esc(tip) + '" title="' + esc(tip) + '"></span>';
       }
       colsHTML += '<div class="hm-col">' + cells + '</div>';
     }
 
-    return '<div class="card"><div class="card-head"><h3>近 12 周过程学习活跃热力图</h3>'
+    return '<div class="card"><div class="card-head"><h3>近一年过程学习活跃热力图</h3>'
       + '<span class="heatmap-readout" id="hm-readout">悬停方块查看当日明细</span></div>'
       + '<div class="card-body"><div class="heatmap-wrap">'
       + '  <div class="heatmap-top"><div class="heatmap-stats">'
-      + '    <span>近 12 周活跃天数<strong>' + activeDays + ' 天</strong></span>'
+      + '    <span>近一年活跃天数<strong>' + activeDays + ' 天</strong></span>'
       + '    <span>累计采集过程事件<strong>' + totalActs + ' 次</strong></span>'
       + '  </div></div>'
       + '  <div class="heatmap-scroll"><div class="heatmap-board">'
+      + '    <div aria-hidden="true"></div>'
+      + '    <div class="hm-months">' + monthsHTML + '</div>'
       + '    <div class="hm-weekdays"><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span></div>'
       + '    <div class="hm-cols">' + colsHTML + '</div>'
       + '  </div></div>'
-      + '  <div class="heatmap-foot"><span>每格代表一天，综合统计代码提交、助教提问与编辑迭代记录</span>'
+      + '  <div class="heatmap-foot"><span>每格代表一天（共 52 周），综合统计代码提交、助教提问与编辑迭代记录</span>'
       + '    <span class="heatmap-legend">少 <i class="hm-lv-0" style="background:rgba(15,23,42,.06)"></i><i class="hm-lv-1"></i><i class="hm-lv-2"></i><i class="hm-lv-3"></i><i class="hm-lv-4"></i> 多</span>'
       + '  </div>'
       + '</div></div></div>';
@@ -4075,10 +4087,11 @@
             : '<div class="muted">还没有提问记录</div>') + '</div></div>';
 
     var hmReadout = view.querySelector('#hm-readout');
-    if (hmReadout) {
-      view.querySelectorAll('.hm-cell').forEach(function (cell) {
-        cell.onmouseenter = function () { hmReadout.textContent = cell.dataset.hmTip || ''; };
-        cell.onfocus = function () { hmReadout.textContent = cell.dataset.hmTip || ''; };
+    var hmCols = view.querySelector('.hm-cols');
+    if (hmReadout && hmCols) {
+      hmCols.addEventListener('mouseover', function (e) {
+        var cell = e.target.closest('.hm-cell[data-hm-tip]');
+        if (cell) hmReadout.textContent = cell.dataset.hmTip || '';
       });
     }
   }
