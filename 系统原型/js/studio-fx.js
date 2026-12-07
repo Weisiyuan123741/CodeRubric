@@ -74,27 +74,27 @@
       '  vec2 uv = v_uv;',
       '  float aspect = u_res.x / max(u_res.y, 1.0);',
       '  vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5);',
-      '  float t = u_time * 0.11;',
-      '  p.y -= u_scroll * 0.16;',
+      '  float t = u_time * 0.22;',
+      '  p.y -= u_scroll * 0.20;',
       '',
-      '  // 双层缓慢丝绸流场（严控低饱和冰蓝与银白，契合 Apple Studio 浅色调）',
+      '  // 双层丝绸流场（清透冰蓝与珍珠银白，肉眼可见柔和流光与指针微光）',
       '  vec2 q = vec2(fbm(p * 1.45 + vec2(t, t * 0.55)), fbm(p * 1.45 + vec2(-t * 0.6, t * 0.85) + 4.2));',
-      '  vec2 mShift = (u_mouse - 0.5) * 0.18;',
-      '  float f = fbm(p * 1.35 + q * 1.35 + mShift + vec2(t * 0.4, -t * 0.3));',
-      '  float ridge = smoothstep(0.32, 0.78, sin((p.x * 2.1 + p.y * 1.4 + f * 3.1) * 1.35) * 0.5 + 0.5);',
+      '  vec2 mShift = (u_mouse - 0.5) * 0.26;',
+      '  float f = fbm(p * 1.35 + q * 1.42 + mShift + vec2(t * 0.45, -t * 0.35));',
+      '  float ridge = smoothstep(0.28, 0.78, sin((p.x * 2.2 + p.y * 1.4 + f * 3.3) * 1.38) * 0.5 + 0.5);',
       '',
-      '  vec3 cBase = vec3(0.958, 0.973, 0.992);',
-      '  vec3 cIce  = vec3(0.755, 0.868, 0.988);',
-      '  vec3 cSky  = vec3(0.610, 0.805, 0.985);',
-      '  vec3 cSilk = vec3(0.995, 0.998, 1.000);',
+      '  vec3 cBase = vec3(0.952, 0.969, 0.992);',
+      '  vec3 cIce  = vec3(0.710, 0.845, 0.992);',
+      '  vec3 cSky  = vec3(0.515, 0.765, 0.988);',
+      '  vec3 cSilk = vec3(0.996, 0.999, 1.000);',
       '',
-      '  vec3 col = mix(cBase, cIce, smoothstep(0.24, 0.78, f));',
-      '  col = mix(col, cSky, smoothstep(0.50, 0.92, q.x * 0.7 + f * 0.45) * 0.48);',
-      '  col = mix(col, cSilk, ridge * 0.46);',
+      '  vec3 col = mix(cBase, cIce, smoothstep(0.22, 0.78, f));',
+      '  col = mix(col, cSky, smoothstep(0.46, 0.90, q.x * 0.72 + f * 0.46) * 0.56);',
+      '  col = mix(col, cSilk, ridge * 0.50);',
       '',
-      '  // 指针柔光微响应（极淡冰白光泽，不刺眼）',
+      '  // 指针冰白镜面微光跟随',
       '  float mDist = length((uv - u_mouse) * vec2(aspect, 1.0));',
-      '  col = mix(col, cSilk, smoothstep(0.45, 0.0, mDist) * 0.22);',
+      '  col = mix(col, cSilk, smoothstep(0.42, 0.0, mDist) * 0.32);',
       '',
       '  gl_FragColor = vec4(col, 1.0);',
       '}'
@@ -260,6 +260,29 @@
           poly.style.opacity = '1';
         });
       });
+    });
+
+    root.querySelectorAll('.dist-fill[data-target-h]').forEach(function (bar) {
+      if (bar.dataset.fxAnimated) return;
+      bar.dataset.fxAnimated = '1';
+      var th = bar.getAttribute('data-target-h');
+      bar.style.height = '6px';
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          bar.style.height = th;
+        });
+      });
+    });
+
+    root.querySelectorAll('.work-card, .stat').forEach(function (card) {
+      if (card.dataset.fxSpot) return;
+      card.dataset.fxSpot = '1';
+      card.addEventListener('mousemove', function (e) {
+        var r = card.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        card.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+        card.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
+      }, { passive: true });
     });
   }
 

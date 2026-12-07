@@ -351,7 +351,7 @@
   /* ================================================================
      原生 SVG 数据可视化：五维能力雷达图 & 环形分数仪表盘
      ================================================================ */
-  function radarSVG(list, compact) {
+  function radarSVG(list, compact, baselineList) {
     svgUid++;
     var gid = 'radarGrad' + svgUid;
     var size = compact ? 240 : 300;
@@ -360,6 +360,7 @@
     var rMax = compact ? 74 : 96;
     var count = list.length || 5;
     var rings = [0.25, 0.5, 0.75, 1];
+    var hasBase = !!(baselineList && baselineList.length === count);
 
     function pt(i, ratio) {
       var ang = -Math.PI / 2 + (Math.PI * 2 * i / count);
@@ -381,6 +382,7 @@
 
     var axisHTML = '';
     var dataPts = [];
+    var basePts = [];
     var dotsHTML = '';
     var labelsHTML = '';
 
@@ -396,6 +398,12 @@
       dotsHTML += '<circle cx="' + dp.x.toFixed(1) + '" cy="' + dp.y.toFixed(1)
         + '" r="4.6" fill="#FFFFFF" stroke="#2563EB" stroke-width="2.4"/>';
 
+      if (hasBase) {
+        var bv = Math.max(0, Math.min(100, Number(baselineList[i].value || 0)));
+        var bp = pt(i, Math.max(0.08, bv / 100));
+        basePts.push(bp.x.toFixed(1) + ',' + bp.y.toFixed(1));
+      }
+
       var lp = pt(i, compact ? 1.28 : 1.25);
       var anchor = Math.abs(lp.x - cx) < 12 ? 'middle' : (lp.x > cx ? 'start' : 'end');
       var dy = lp.y < cy - rMax * 0.6 ? -4 : (lp.y > cy + rMax * 0.6 ? 12 : 4);
@@ -407,16 +415,23 @@
       }
     }
 
+    var basePolyHTML = hasBase
+      ? '<polygon class="radar-poly-base" points="' + basePts.join(' ') + '" fill="rgba(100,116,139,0.10)" stroke="#64748B" stroke-width="1.7" stroke-dasharray="4 3" stroke-linejoin="round"/>'
+      : '';
+    var legendHTML = hasBase
+      ? '<div class="radar-legend"><span><i class="lg-main"></i>该生能力</span><span><i class="lg-base"></i>班级均值</span></div>'
+      : '';
+
     return '<div class="radar-wrap">'
       + '<svg class="radar-svg" viewBox="0 0 ' + size + ' ' + size + '" aria-label="五维能力雷达图">'
       + '<defs><linearGradient id="' + gid + '" x1="0%" y1="0%" x2="100%" y2="100%">'
       + '<stop offset="0%" stop-color="#0071E3" stop-opacity="0.22"/>'
       + '<stop offset="100%" stop-color="#0F172A" stop-opacity="0.10"/>'
       + '</linearGradient></defs>'
-      + gridHTML + axisHTML
+      + gridHTML + axisHTML + basePolyHTML
       + '<polygon class="radar-poly" points="' + dataPts.join(' ') + '" fill="url(#' + gid + ')" stroke="#0071E3" stroke-width="2.2" stroke-linejoin="round"/>'
       + dotsHTML + labelsHTML
-      + '</svg></div>';
+      + '</svg>' + legendHTML + '</div>';
   }
 
   function scoreGaugeSVG(score, max) {
@@ -742,16 +757,33 @@
     else openSpotlight();
   }
 
+  function computeClassAvgAbilities(className) {
+    if (!className) return null;
+    var students = Store.classStudents(className);
+    var dims = ['问题定义', '方案设计', '实现与调试', '实验与验证', '表达与反思'];
+    var sums = [0, 0, 0, 0, 0];
+    var cnt = 0;
+    students.forEach(function (st) {
+      if (!Store.listSubmissions({ studentId: st.id }).length) return;
+      var a = Store.abilities(st.id);
+      a.forEach(function (x, i) { sums[i] += x.value; });
+      cnt++;
+    });
+    if (!cnt) return null;
+    return dims.map(function (d, i) { return { label: d, value: Math.round(sums[i] / cnt) }; });
+  }
+
   function openStudentTrackModal(studentId) {
     var s = Store.userById(studentId);
     if (!s) return;
     var abs = Store.abilities(s.id);
+    var baseDims = computeClassAvgAbilities(s.className);
     var m = openModal({
-      title: '学习轨迹 · ' + s.name,
+      title: '学习轨迹与班均对比 · ' + s.name + (s.className ? '（' + s.className + '）' : ''),
       wide: true,
       body: '<div class="insight-visual-grid" style="margin-bottom:22px">'
-        + radarSVG(abs, true)
-        + abilitiesHTML(abs)
+        + radarSVG(abs, true, baseDims)
+        + abilitiesHTML(abs, baseDims)
         + '</div>'
         + '<div class="form-section-title">过程时间线</div>'
         + timelineHTML(s.id, 12),
@@ -1446,6 +1478,122 @@
     };
   }
 
+  /* ================================================================
+     全局通知中心与演示角色速切
+     ================================================================ */
+  var notifReadMem = {};
+  function readNotifSet(userId) {
+    var key = 'cr_notif_read_' + userId;
+    try {
+      var raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : (notifReadMem[key] || {});
+    } catch (e) {
+      return notifReadMem[key] || {};
+    }
+  }
+  function saveNotifSet(userId, map) {
+    var key = 'cr_notif_read_' + userId;
+    notifReadMem[key] = map;
+    try { localStorage.setItem(key, JSON.stringify(map)); } catch (e) {}
+  }
+
+  function fmtCountdown(deadlineTs) {
+    var diff = deadlineTs - Date.now();
+    if (diff <= 0) return { text: '已截止', urgent: true, expired: true };
+    var mins = Math.floor(diff / 60000);
+    var days = Math.floor(mins / 1440);
+    var hrs = Math.floor((mins % 1440) / 60);
+    var remM = mins % 60;
+    if (days >= 1) return { text: '距截止 ' + days + ' 天 ' + hrs + ' 小时', urgent: days < 2, expired: false };
+    if (hrs >= 1) return { text: '距截止 ' + hrs + ' 小时 ' + remM + ' 分', urgent: true, expired: false };
+    return { text: '距截止 ' + Math.max(1, remM) + ' 分钟', urgent: true, expired: false };
+  }
+
+  function buildNotifications(user) {
+    var items = [];
+    var now = Date.now();
+    if (user.role === 'student') {
+      var assigns = Store.listAssignments({ className: user.className });
+      assigns.forEach(function (a) {
+        var sub = Store.findSubmission(a.id, user.id);
+        if (!sub && a.deadline > now) {
+          var cd = fmtCountdown(a.deadline);
+          items.push({
+            id: 'stu_todo_' + a.id,
+            tone: cd.urgent ? 'warn' : 'info',
+            title: (a.type === 'exam' ? '待参加考试：' : '待完成作业：') + a.title,
+            desc: cd.text + ' · ' + langName(a.language) + ' · 满分 ' + a.totalScore + ' 分',
+            time: fmtTime(a.deadline).slice(5),
+            sortAt: a.deadline,
+            path: '/student/work/' + a.id
+          });
+        }
+      });
+      var subs = Store.listSubmissions({ studentId: user.id }).slice().sort(function (x, y) { return y.submittedAt - x.submittedAt; });
+      subs.slice(0, 4).forEach(function (s) {
+        var a = Store.getAssignment(s.assignmentId);
+        if (!a) return;
+        var full = s.score >= s.max;
+        items.push({
+          id: 'stu_sub_' + s.id,
+          tone: full ? 'ok' : 'info',
+          title: '自动评分已出炉：《' + a.title + '》',
+          desc: '得分 ' + s.score + ' / ' + s.max + ' 分 · ' + (full ? '全部通过，表现优秀' : '点击查看字符级 Diff 与扣分复盘'),
+          time: relTime(s.submittedAt),
+          sortAt: s.submittedAt,
+          path: '/student/work/' + a.id
+        });
+      });
+    } else if (user.role === 'teacher') {
+      var allSubs = Store.listSubmissions({}).slice().sort(function (x, y) { return y.submittedAt - x.submittedAt; });
+      allSubs.slice(0, 4).forEach(function (s) {
+        var stu = Store.userById(s.studentId);
+        var a = Store.getAssignment(s.assignmentId);
+        if (!stu || !a) return;
+        items.push({
+          id: 'tch_sub_' + s.id,
+          tone: s.score < 70 ? 'warn' : 'ok',
+          title: '新代码提交：' + stu.name + ' · 《' + a.title + '》',
+          desc: (stu.className || '未分班') + ' · 得分 ' + s.score + ' / ' + s.max + ' 分',
+          time: relTime(s.submittedAt),
+          sortAt: s.submittedAt,
+          path: '/teacher/' + (a.type === 'exam' ? 'exam/' : 'homework/') + a.id
+        });
+      });
+      var riskCnt = 0;
+      Store.listUsers().forEach(function (u) {
+        if (u.role !== 'student' || u.status === 'disabled') return;
+        var ss = Store.listSubmissions({ studentId: u.id });
+        if (!ss.length) { riskCnt++; return; }
+        var avg = Math.round(ss.reduce(function (n, x) { return n + x.score; }, 0) / ss.length);
+        if (avg < 70) riskCnt++;
+      });
+      if (riskCnt > 0) {
+        items.unshift({
+          id: 'tch_risk_' + riskCnt,
+          tone: 'bad',
+          title: '学情风险预警：' + riskCnt + ' 名学生需重点关注',
+          desc: '存在未提交作业或平均分低于 70 分的情况，点击前往学情分析查看',
+          time: '实时',
+          sortAt: now,
+          path: '/teacher/insight'
+        });
+      }
+    } else {
+      var cnts = Store.counts();
+      items.push({
+        id: 'adm_stat_' + cnts.users + '_' + cnts.submissions,
+        tone: 'info',
+        title: '平台过程数据概览',
+        desc: '当前共 ' + cnts.users + ' 位用户、' + cnts.assignments + ' 份题目、' + cnts.submissions + ' 条判分记录',
+        time: '实时',
+        sortAt: now,
+        path: '/admin/users'
+      });
+    }
+    return items;
+  }
+
   function renderShell(user) {
     var nav = NAV[user.role] || [];
     var allItems = [];
@@ -1467,6 +1615,23 @@
         + '<span>' + esc(it.label) + '</span></button>';
     }).join('');
 
+    var switchItems = [];
+    var allUsers = Store.listUsers();
+    ['student', 'teacher', 'admin'].forEach(function (rk) {
+      if (rk === user.role) return;
+      var target = allUsers.find(function (u) { return u.role === rk && u.status !== 'disabled'; });
+      if (target) {
+        switchItems.push({
+          value: 'switch:' + target.id,
+          label: '切至 ' + ROLE_LABEL[rk] + '（' + target.name + '）',
+          badge: '速切'
+        });
+      }
+    });
+    var menuItems = switchItems.length
+      ? switchItems.concat([{ divider: true }, { value: 'logout', label: '退出登录', danger: true }])
+      : [{ value: 'logout', label: '退出登录', danger: true }];
+
     var subInfo = user.title || (user.role === 'student' ? user.className : ROLE_LABEL[user.role]);
     var userMenuHTML = dropdownHTML({
       id: 'user-menu-dd',
@@ -1477,10 +1642,19 @@
         + '<span class="who"><strong>' + esc(user.name) + '</strong><span>' + esc(subInfo) + '</span></span>'
         + '</span>',
       headerHTML: '<strong>' + esc(user.name) + '</strong><span>' + esc(ROLE_LABEL[user.role] + ' · ' + user.username) + '</span>',
-      items: [
-        { value: 'logout', label: '退出登录', danger: true }
-      ]
+      items: menuItems
     });
+
+    var bellSVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
+    var notifHTML = '<div class="dropdown align-right notif-dd" id="notif-dd">'
+      + '<button type="button" class="notif-btn" id="notif-btn" title="消息通知中心" aria-label="打开消息通知中心">'
+      + bellSVG
+      + '<span class="notif-badge" id="notif-badge" hidden>0</span>'
+      + '</button>'
+      + '<div class="dropdown-menu">'
+      + '  <div class="notif-head"><strong>消息通知</strong><button type="button" class="notif-read-all" id="notif-read-all">全部已读</button></div>'
+      + '  <div class="notif-list" id="notif-list"></div>'
+      + '</div></div>';
 
     app.innerHTML = ''
       + '<div class="app-shell">'
@@ -1498,6 +1672,7 @@
       + '          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>'
       + '          <span>搜索</span><kbd>⌘K</kbd>'
       + '        </button>'
+      + notifHTML
       + userMenuHTML
       + '      </div>'
       + '      <div class="scroll-progress" id="scroll-progress"></div>'
@@ -1522,12 +1697,91 @@
       spotBtn.onclick = function () { openSpotlight(); };
     }
 
+    var notifDD = app.querySelector('#notif-dd');
+    var notifBtn = app.querySelector('#notif-btn');
+    var notifBadge = app.querySelector('#notif-badge');
+    var notifListEl = app.querySelector('#notif-list');
+    var notifReadAllBtn = app.querySelector('#notif-read-all');
+
+    function syncNotifUI() {
+      var list = buildNotifications(user);
+      var readMap = readNotifSet(user.id);
+      var unread = 0;
+      list.forEach(function (it) { if (!readMap[it.id]) unread++; });
+      if (notifBadge) {
+        notifBadge.hidden = unread === 0;
+        notifBadge.textContent = unread > 9 ? '9+' : String(unread);
+      }
+      if (!notifListEl) return;
+      if (!list.length) {
+        notifListEl.innerHTML = '<div class="notif-empty">暂时没有新的提醒消息</div>';
+        return;
+      }
+      notifListEl.innerHTML = list.map(function (it) {
+        var isUnread = !readMap[it.id];
+        return '<button type="button" class="notif-item tone-' + it.tone + (isUnread ? ' is-unread' : '') + '" data-nid="' + esc(it.id) + '" data-npath="' + esc(it.path) + '">'
+          + '<span class="notif-dot"></span>'
+          + '<div class="notif-item-body">'
+          + '  <div class="notif-item-top"><span class="notif-item-title">' + esc(it.title) + '</span><span class="notif-item-time">' + esc(it.time) + '</span></div>'
+          + '  <div class="notif-item-desc">' + esc(it.desc) + '</div>'
+          + '</div></button>';
+      }).join('');
+      notifListEl.querySelectorAll('.notif-item').forEach(function (btn) {
+        btn.onclick = function () {
+          var rm = readNotifSet(user.id);
+          rm[btn.dataset.nid] = 1;
+          saveNotifSet(user.id, rm);
+          if (notifDD) notifDD.classList.remove('is-open');
+          syncNotifUI();
+          if (btn.dataset.npath) location.hash = '#' + btn.dataset.npath;
+        };
+      });
+    }
+    syncNotifUI();
+
+    if (notifBtn && notifDD) {
+      notifBtn.onclick = function (e) {
+        e.stopPropagation();
+        var wasOpen = notifDD.classList.contains('is-open');
+        closeAllDropdowns();
+        if (!wasOpen) {
+          syncNotifUI();
+          notifDD.classList.add('is-open');
+        }
+      };
+    }
+    if (notifReadAllBtn) {
+      notifReadAllBtn.onclick = function (e) {
+        e.stopPropagation();
+        var list = buildNotifications(user);
+        var rm = readNotifSet(user.id);
+        list.forEach(function (it) { rm[it.id] = 1; });
+        saveNotifSet(user.id, rm);
+        syncNotifUI();
+        toast('已将全部消息标为已读', 'ok');
+      };
+    }
+
     bindDropdown(app, 'user-menu-dd', function (val) {
       if (val === 'logout') {
         clearPendingSubmits();
         Store.logout();
         location.hash = '';
         render();
+        return;
+      }
+      if (val && val.indexOf('switch:') === 0) {
+        var uid = val.slice(7);
+        var target = Store.userById(uid);
+        if (!target) return;
+        clearPendingSubmits();
+        var res = Store.login(target.username, target.password);
+        if (res && res.ok) {
+          lastShellKey = '';
+          location.hash = '#' + (firstAllowedPath(target.role) || homePath(target.role));
+          render();
+          toast('已一键切换至 ' + ROLE_LABEL[target.role] + '（' + target.name + '）', 'ok');
+        }
       }
     });
 
@@ -2427,11 +2681,64 @@
     var isExam = type === 'exam';
     var allList = Store.listAssignments({ type: type, className: user.className });
     var stFilter = 'all';
+    var now0 = Date.now();
+    var doneCnt = 0, scoreSum = 0;
+    var pendingList = [];
+    allList.forEach(function (a) {
+      var s = Store.findSubmission(a.id, user.id);
+      if (s) { doneCnt++; scoreSum += s.score; }
+      else if (a.deadline > now0) { pendingList.push(a); }
+    });
+    pendingList.sort(function (x, y) { return x.deadline - y.deadline; });
+    var pct = allList.length ? Math.round(doneCnt / allList.length * 100) : 0;
+    var avgDone = doneCnt ? Math.round(scoreSum / doneCnt) : null;
+    var nextTask = pendingList[0] || null;
+
+    var heroBannerHTML = '';
+    if (allList.length) {
+      var nextRightHTML = '';
+      if (nextTask) {
+        var cd = fmtCountdown(nextTask.deadline);
+        nextRightHTML = '<div class="stu-next-box">'
+          + '  <div class="stu-next-info">'
+          + '    <div class="countdown-pill' + (cd.urgent ? ' is-urgent' : '') + '">⏱ ' + esc(cd.text) + '</div>'
+          + '    <div class="stu-next-title">' + esc(nextTask.title) + '</div>'
+          + '    <div class="stu-next-sub">' + langName(nextTask.language) + ' · 满分 ' + nextTask.totalScore + ' 分</div>'
+          + '  </div>'
+          + '  <button type="button" class="btn btn-primary btn-sm" id="hero-go-next">' + (isExam ? '进入考试 →' : '立即作答 →') + '</button>'
+          + '</div>';
+      } else {
+        nextRightHTML = '<div class="stu-next-box">'
+          + '  <div class="stu-next-info">'
+          + '    <div class="countdown-pill is-done">✓ 已全部完成</div>'
+          + '    <div class="stu-next-title">当前' + (isExam ? '考试' : '作业') + '任务已清零</div>'
+          + '    <div class="stu-next-sub">可进入「学习轨迹」复盘五维能力成长曲线</div>'
+          + '  </div>'
+          + '  <button type="button" class="btn btn-ghost btn-sm" id="hero-go-track">看轨迹 →</button>'
+          + '</div>';
+      }
+      heroBannerHTML = '<section class="stu-hero-banner">'
+        + '  <div>'
+        + '    <div class="stu-prog-top">'
+        + '      <span class="stu-prog-title">' + (isExam ? '本学期考试完成进度' : '本学期实验完成进度') + '</span>'
+        + '      <span class="stu-prog-pct">' + pct + '%</span>'
+        + '    </div>'
+        + '    <div class="stu-prog-track"><div class="stu-prog-fill" style="width:' + pct + '%"></div></div>'
+        + '    <div class="stu-mini-kpis">'
+        + '      <span>已完成<strong>' + doneCnt + ' / ' + allList.length + '</strong></span>'
+        + '      <span>待完成<strong>' + pendingList.length + '</strong></span>'
+        + '      <span>已交均分<strong>' + (avgDone !== null ? avgDone + ' 分' : '—') + '</strong></span>'
+        + '    </div>'
+        + '  </div>'
+        + nextRightHTML
+        + '</section>';
+    }
 
     view.innerHTML = ''
       + pageHeadHTML('学生空间 · ' + (user.className || '信息学部'),
           isExam ? '考试中心' : '编程作业',
           isExam ? '限时作答，交卷即时出分并沉淀过程记录' : '在线完成编程实验任务，提交即得详细评分与反馈')
+      + heroBannerHTML
       + (allList.length
           ? '<div class="chips" id="stu-status-chips">'
             + '<button type="button" class="chip active" data-sf="all">全部</button>'
@@ -2441,6 +2748,15 @@
             + '</div>'
           : '')
       + '<div id="stu-work-box"></div>';
+
+    var goNextBtn = view.querySelector('#hero-go-next');
+    if (goNextBtn && nextTask) {
+      goNextBtn.onclick = function () { location.hash = '#/student/work/' + nextTask.id; };
+    }
+    var goTrackBtn = view.querySelector('#hero-go-track');
+    if (goTrackBtn) {
+      goTrackBtn.onclick = function () { location.hash = '#/student/track'; };
+    }
 
     function renderCards() {
       var now = Date.now();
@@ -2509,6 +2825,70 @@
     renderCards();
   }
 
+  function rubricCardHTML(a, lang, sub) {
+    var rules = (window.Judge && Judge.rules) || {};
+    var keys = (lang === 'python')
+      ? ['bracket', 'colon', 'noOutput', 'riskyLoop', 'outputMismatch']
+      : ['noEntry', 'bracket', 'semicolon', 'noOutput', 'riskyLoop', 'outputMismatch'];
+    var hints = {
+      noEntry: '包含完整主函数入口（如 int main / public static void main）',
+      bracket: '花括号、圆括号、方括号与引号成对闭合',
+      semicolon: '每条执行语句末尾规范添加英文分号',
+      colon: '条件与循环控制语句行尾规范添加英文冒号',
+      noOutput: '调用对应语言的标准输出语句输出结果',
+      riskyLoop: '循环具备明确终止条件，避免死循环风险',
+      outputMismatch: '程序输出与题目标准答案逐行精确一致'
+    };
+    var judgeItems = (sub && sub.judge && Array.isArray(sub.judge.items)) ? sub.judge.items : [];
+    var isEmptyFail = !!(sub && judgeItems.some(function (it) {
+      return rules.emptyCode && it.reason === rules.emptyCode.label;
+    }));
+
+    var rowsHTML = keys.map(function (k) {
+      var r = rules[k];
+      if (!r) return '';
+      var hit = null;
+      if (sub) {
+        if (isEmptyFail) {
+          hit = { delta: -r.deduction, reason: rules.emptyCode.label };
+        } else {
+          for (var i = 0; i < judgeItems.length; i++) {
+            var it = judgeItems[i];
+            if (it.delta < 0 && it.reason && it.reason.indexOf(r.label) !== -1) {
+              hit = it;
+              break;
+            }
+          }
+        }
+      }
+      var cls = !sub ? '' : (hit ? ' is-fail' : ' is-pass');
+      var icon = !sub ? '·' : (hit ? '✕' : '✓');
+      var stateTxt = !sub ? '待评测' : (hit ? (hit.delta + ' 分') : '已通过');
+      var weightTxt = k === 'outputMismatch' ? ('最高 -' + r.deduction + ' 分') : ('-' + r.deduction + ' 分');
+      return '<div class="rubric-row' + cls + '">'
+        + '  <div class="rubric-left">'
+        + '    <span class="rubric-ic">' + icon + '</span>'
+        + '    <div><div class="rubric-name">' + esc(r.label) + '</div>'
+        + '    <div class="rubric-hint">' + esc(hints[k] || '') + '</div></div>'
+        + '  </div>'
+        + '  <div class="rubric-right">'
+        + '    <span class="rubric-weight">' + esc(weightTxt) + '</span>'
+        + '    <span class="rubric-state">' + esc(stateTxt) + '</span>'
+        + '  </div>'
+        + '</div>';
+    }).join('');
+
+    return '<div class="card"><div class="card-head"><h3>码尺 Rubric 评分细则</h3>'
+      + '<span class="sub">' + langName(lang) + ' · 满分 ' + (a.totalScore || 100) + ' 分</span></div>'
+      + '<div class="card-body">'
+      + '  <div class="rubric-ruler-bar">'
+      + '    <span>' + (sub ? '已对照判题规则自动核验以下刻度项' : '提交后系统将按以下评分刻度自动逐项核验') + '</span>'
+      + '    <span class="rubric-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>'
+      + '  </div>'
+      + '  <div class="rubric-list">' + rowsHTML + '</div>'
+      + '</div></div>';
+  }
+
   /* -------------------------------------------------- 答题页 */
   function pageWork(view, user, assignmentId) {
     var a = Store.getAssignment(assignmentId);
@@ -2564,10 +2944,11 @@
           a.className + ' · 满分 ' + a.totalScore + ' 分 · 截止 ' + fmtTime(a.deadline),
           (isExam && !sub && a.duration ? '<span class="timer" id="timer">--:--</span>' : '')
           + '<button class="btn btn-ghost" id="back" type="button">← 返回列表</button>')
-      + '<div class="work-grid">'
+      + '<div class="work-grid has-split" id="work-split-grid">'
       + '  <div>'
       + '    <div class="card"><div class="card-head"><h3>题目要求</h3></div>'
       + '      <div class="card-body"><div class="problem">' + esc(a.description) + '</div></div></div>'
+      + '    <div id="rubric-card-slot">' + rubricCardHTML(a, currentLang, sub) + '</div>'
       + '    <div class="card"><div class="card-head"><h3>代码编辑</h3>'
       + (sub ? '<span class="badge ok dot">已提交</span>'
           : pending ? '<span class="badge info dot" id="work-lang-tip">判题进行中，已锁定作答</span>'
@@ -2577,11 +2958,15 @@
       + '      </div>'
       + '      <div class="card-body" style="padding-top:0"><div class="row wrap">'
       + '        <button class="btn btn-primary" id="submit" type="button"' + (isLocked ? ' disabled' : '') + '>' + (sub ? '已提交' : (pending ? '判题中…' : '提交并评分 →')) + '</button>'
+      + (!sub ? '<button class="btn btn-ghost" id="precheck-btn" type="button"' + (pending ? ' disabled' : '') + '>静态预检</button>' : '')
       + (!sub ? '<button class="btn btn-ghost" id="save-draft" type="button"' + (pending ? ' disabled' : '') + '>保存草稿</button>' : '')
       + '        <span class="sub">Ctrl + S 存草稿 · Ctrl + Enter 快捷提交</span>'
-      + '      </div></div>'
+      + '      </div>'
+      + '      <div class="precheck-box" id="precheck-box" hidden></div>'
+      + '      </div>'
       + '    </div>'
       + '  </div>'
+      + '  <div class="split-resizer" id="work-resizer" title="左右拖动调整编辑区与评分面板比例" aria-hidden="true"></div>'
       + '  <div id="result-panel">'
       + (sub ? resultPanelHTML(sub, a)
           : pending ? loadingHTML('正在编译与判分', '系统正在运行测试并逐行比对标准输出，请稍候…')
@@ -2592,6 +2977,72 @@
     var ta = view.querySelector('#code');
     var syncGutter = setupEditor(view, ta, function () { return currentLang; });
     var chatCtrl = mountChat(view, user, a);
+
+    // 可拖拽分屏滑条（桌面双栏自由调宽）
+    var splitGrid = view.querySelector('#work-split-grid');
+    var resizer = view.querySelector('#work-resizer');
+    if (splitGrid && resizer) {
+      var draggingSplit = false;
+      function onSplitMove(e) {
+        if (!draggingSplit) return;
+        var rect = splitGrid.getBoundingClientRect();
+        if (!rect.width) return;
+        var ratio = ((e.clientX - rect.left) / rect.width) * 100;
+        ratio = Math.max(38, Math.min(72, ratio));
+        splitGrid.style.setProperty('--split-left', ratio.toFixed(1) + 'fr');
+        splitGrid.style.setProperty('--split-right', (100 - ratio).toFixed(1) + 'fr');
+      }
+      function onSplitUp() {
+        if (!draggingSplit) return;
+        draggingSplit = false;
+        resizer.classList.remove('is-dragging');
+        document.body.style.userSelect = '';
+      }
+      resizer.addEventListener('mousedown', function (e) {
+        e.preventDefault();
+        draggingSplit = true;
+        resizer.classList.add('is-dragging');
+        document.body.style.userSelect = 'none';
+      });
+      window.addEventListener('mousemove', onSplitMove);
+      window.addEventListener('mouseup', onSplitUp);
+      window.addEventListener('hashchange', function cleanSplit() {
+        window.removeEventListener('mousemove', onSplitMove);
+        window.removeEventListener('mouseup', onSplitUp);
+        window.removeEventListener('hashchange', cleanSplit);
+      });
+    }
+
+    var rubricSlot = view.querySelector('#rubric-card-slot');
+    function updateRubric(subRec) {
+      if (rubricSlot) {
+        rubricSlot.innerHTML = rubricCardHTML(a, currentLang, subRec || null);
+      }
+    }
+
+    var precheckBtn = view.querySelector('#precheck-btn');
+    var precheckBox = view.querySelector('#precheck-box');
+    if (precheckBtn && precheckBox) {
+      precheckBtn.onclick = function () {
+        if (submittedDone || submitting) return;
+        var res = (window.Judge && Judge._local)
+          ? Judge._local({ language: currentLang, code: ta.value, expectedOutput: '', totalScore: a.totalScore || 100 })
+          : { items: [] };
+        var issues = (res.items || []).filter(function (it) { return it.delta < 0; });
+        precheckBox.hidden = false;
+        if (!issues.length) {
+          precheckBox.className = 'precheck-box is-ok';
+          precheckBox.innerHTML = '<div class="precheck-head"><span>✓ 静态语法与结构预检通过</span><span class="mono">' + langName(currentLang) + '</span></div>'
+            + '<div>未检测到空代码、括号/引号失配、缺少入口、漏分号/冒号或死循环风险，可以放心提交判分（不消耗提交次数）。</div>';
+        } else {
+          precheckBox.className = 'precheck-box is-warn';
+          precheckBox.innerHTML = '<div class="precheck-head"><span>⚠ 发现 ' + issues.length + ' 处建议修复项（尚未提交）</span><span class="mono">' + langName(currentLang) + '</span></div>'
+            + '<ul class="precheck-list">' + issues.map(function (it) {
+                return '<li><strong>' + esc(it.reason) + '</strong>' + (it.detail ? '：' + esc(it.detail) : '') + '</li>';
+              }).join('') + '</ul>';
+        }
+      };
+    }
 
     function bindResultAskButtons(container) {
       if (!container || !chatCtrl) return;
@@ -2638,6 +3089,7 @@
       if (langSelect) { langSelect.value = langCode; langSelect.disabled = true; }
       if (fileLabel) fileLabel.textContent = langFile(langCode);
       if (saveBtn) saveBtn.disabled = true;
+      if (precheckBtn) precheckBtn.disabled = true;
       if (resetDraftBtn) resetDraftBtn.disabled = true;
       if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '判题中…'; }
       if (langTipEl) { langTipEl.className = 'badge info dot'; langTipEl.textContent = '判题进行中，已锁定作答'; }
@@ -2659,6 +3111,9 @@
         }
       }
       if (saveBtn && saveBtn.parentNode) saveBtn.remove();
+      if (precheckBtn && precheckBtn.parentNode) precheckBtn.remove();
+      if (precheckBox) precheckBox.hidden = true;
+      updateRubric(rec);
       if (resetDraftBtn) resetDraftBtn.hidden = true;
       if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '已提交'; }
       if (langTipEl) { langTipEl.className = 'badge ok dot'; langTipEl.textContent = '已提交'; }
@@ -2672,6 +3127,7 @@
       ta.readOnly = false;
       if (langSelect) langSelect.disabled = false;
       if (saveBtn) saveBtn.disabled = false;
+      if (precheckBtn) precheckBtn.disabled = false;
       if (resetDraftBtn) { resetDraftBtn.disabled = false; resetDraftBtn.hidden = false; }
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '提交并评分 →'; }
       if (langTipEl) {
@@ -2747,6 +3203,8 @@
           syncGutter();
           lastAutoStarter = nextStarter;
           updateLangTip();
+          updateRubric(null);
+          if (precheckBox) precheckBox.hidden = true;
           persistDraft(false);
           toast('已切换并记住语言：' + langName(currentLang), 'ok');
         };
@@ -2768,6 +3226,8 @@
             lastAutoStarter = defaultCode;
             syncGutter();
             updateLangTip();
+            updateRubric(null);
+            if (precheckBox) precheckBox.hidden = true;
             resetDraftBtn.hidden = true;
             updateDraftUI('已恢复初始模板', false);
             toast('已清除本地草稿并恢复模板', 'ok');
@@ -2918,7 +3378,20 @@
     });
   }
 
+  function getEditorPrefs() {
+    var fs = 14, theme = 'dark';
+    try {
+      var sfs = parseInt(localStorage.getItem('cr_ed_fs'), 10);
+      if (sfs >= 12 && sfs <= 18) fs = sfs;
+      var sth = localStorage.getItem('cr_ed_theme');
+      if (sth === 'light' || sth === 'dark') theme = sth;
+    } catch (e) {}
+    return { fs: fs, theme: theme };
+  }
+
   function editorHTML(value, lang, readonly) {
+    var prefs = getEditorPrefs();
+    var isLight = prefs.theme === 'light';
     var langCtrl = readonly
       ? '<span class="lang-chip">' + langName(lang) + '</span>'
       : '<select class="editor-lang-select" id="editor-lang" aria-label="编程语言">'
@@ -2928,12 +3401,20 @@
         + '</select>';
     var copySVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>';
     var fullSVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/></svg>';
+    var themeSVG = isLight
+      ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>'
+      : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
     var hlInit = (window.StudioFX && StudioFX.highlightCode) ? StudioFX.highlightCode(value, lang) : (esc(value) + '\n');
-    return '<div class="editor" id="code-editor-box">'
+    return '<div class="editor' + (isLight ? ' is-light' : '') + '" id="code-editor-box" style="--ed-fs:' + prefs.fs + 'px">'
       + '  <div class="editor-bar">'
       + '    <div class="dot3"><i></i><i></i><i></i></div>'
       + '    <span class="file">' + langFile(lang) + '</span>'
       + '    <div class="right">'
+      + '      <div class="editor-size-group">'
+      + '        <button type="button" class="editor-size-btn" id="ed-fs-dec" title="缩小代码字号" aria-label="缩小代码字号">A-</button>'
+      + '        <button type="button" class="editor-size-btn" id="ed-fs-inc" title="放大代码字号" aria-label="放大代码字号">A+</button>'
+      + '      </div>'
+      + '      <button type="button" class="editor-icon-btn" id="toggle-ed-theme" title="' + (isLight ? '切换深色代码框' : '切换浅色代码框') + '" aria-label="切换代码编辑器主题">' + themeSVG + '</button>'
       + '      <button type="button" class="editor-icon-btn" id="copy-code" title="复制代码" aria-label="复制代码">' + copySVG + '</button>'
       + '      <button type="button" class="editor-icon-btn" id="toggle-fullscreen" title="全屏沉浸编码（Esc 退出）" aria-label="全屏编辑">' + fullSVG + '</button>'
       + langCtrl
@@ -2960,6 +3441,31 @@
     var editorBox = view.querySelector('#code-editor-box');
     var copyBtn = view.querySelector('#copy-code');
     var fullBtn = view.querySelector('#toggle-fullscreen');
+    var fsDecBtn = view.querySelector('#ed-fs-dec');
+    var fsIncBtn = view.querySelector('#ed-fs-inc');
+    var themeBtn = view.querySelector('#toggle-ed-theme');
+    var edPrefs = getEditorPrefs();
+
+    function applyFontSize(nextFs) {
+      edPrefs.fs = Math.max(12, Math.min(18, nextFs));
+      if (editorBox) editorBox.style.setProperty('--ed-fs', edPrefs.fs + 'px');
+      try { localStorage.setItem('cr_ed_fs', String(edPrefs.fs)); } catch (e) {}
+      sync();
+    }
+    if (fsDecBtn) fsDecBtn.onclick = function () { applyFontSize(edPrefs.fs - 1); };
+    if (fsIncBtn) fsIncBtn.onclick = function () { applyFontSize(edPrefs.fs + 1); };
+    if (themeBtn && editorBox) {
+      themeBtn.onclick = function () {
+        var nowLight = !editorBox.classList.contains('is-light');
+        editorBox.classList.toggle('is-light', nowLight);
+        edPrefs.theme = nowLight ? 'light' : 'dark';
+        try { localStorage.setItem('cr_ed_theme', edPrefs.theme); } catch (e) {}
+        themeBtn.title = nowLight ? '切换深色代码框' : '切换浅色代码框';
+        themeBtn.innerHTML = nowLight
+          ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>'
+          : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+      };
+    }
 
     function sync() {
       var lines = ta.value.split('\n').length;
@@ -3229,13 +3735,22 @@
     view: { label: '查看反馈', color: 'var(--muted)' }
   };
 
-  function abilitiesHTML(list) {
-    return '<div class="ability-list">' + list.map(function (a) {
+  function abilitiesHTML(list, baselineList) {
+    var hasBase = !!(baselineList && baselineList.length === list.length);
+    return '<div class="ability-list">' + list.map(function (a, i) {
       var lv = Store.abilityLevel(a.value);
+      var deltaHTML = '';
+      if (hasBase) {
+        var diff = Math.round(a.value - Number(baselineList[i].value || 0));
+        var dCls = diff > 0 ? 'pos' : diff < 0 ? 'neg' : 'flat';
+        var dTxt = diff > 0 ? ('+' + diff) : diff < 0 ? String(diff) : '±0';
+        deltaHTML = '<div class="ability-delta ' + dCls + '" title="较班级均值差值">' + dTxt + '</div>';
+      }
       return '<div class="ability-row">'
         + '<div class="ability-label">' + esc(a.label) + '</div>'
         + '<div class="bar"><i style="width:' + a.value + '%"></i></div>'
         + '<div class="ability-val mono">' + a.value + '</div>'
+        + deltaHTML
         + '<div class="ability-lv lv-' + lv + '">' + lv + '</div>'
         + '</div>';
     }).join('') + '</div>';
@@ -3285,6 +3800,70 @@
     }).join('') + '</div>';
   }
 
+  function activityHeatmapHTML(studentId) {
+    var byDay = {};
+    function dateKey(ts) {
+      var d = new Date(ts);
+      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    }
+    function bump(ts, kind) {
+      if (!ts) return;
+      var k = dateKey(ts);
+      if (!byDay[k]) byDay[k] = { total: 0, sub: 0, chat: 0, evt: 0 };
+      byDay[k].total++;
+      if (kind === 'sub') byDay[k].sub++;
+      else if (kind === 'chat') byDay[k].chat++;
+      else byDay[k].evt++;
+    }
+    Store.listSubmissions({ studentId: studentId }).forEach(function (s) { bump(s.submittedAt, 'sub'); });
+    Store.listChats({ studentId: studentId }).forEach(function (c) { if (c.role === 'student') bump(c.at, 'chat'); });
+    Store.listEvents({ studentId: studentId }).forEach(function (e) { bump(e.at, 'evt'); });
+
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    var todayDow = (today.getDay() + 6) % 7; // 0 = 周一 .. 6 = 周日
+    var weeks = 12;
+    var endWeekStart = new Date(today.getTime() - todayDow * 86400000);
+    var start = new Date(endWeekStart.getTime() - (weeks - 1) * 7 * 86400000);
+    var activeDays = 0, totalActs = 0;
+    var colsHTML = '';
+    for (var w = 0; w < weeks; w++) {
+      var cells = '';
+      for (var d = 0; d < 7; d++) {
+        var cur = new Date(start.getTime() + (w * 7 + d) * 86400000);
+        if (cur.getTime() > today.getTime()) {
+          cells += '<span class="hm-cell" style="opacity:.25;pointer-events:none" aria-hidden="true"></span>';
+          continue;
+        }
+        var key = cur.getFullYear() + '-' + pad(cur.getMonth() + 1) + '-' + pad(cur.getDate());
+        var info = byDay[key] || { total: 0, sub: 0, chat: 0, evt: 0 };
+        if (info.total > 0) { activeDays++; totalActs += info.total; }
+        var lv = info.total === 0 ? 0 : info.total === 1 ? 1 : info.total === 2 ? 2 : info.total <= 4 ? 3 : 4;
+        var tip = key + ' · ' + (info.total
+          ? (info.total + ' 次过程活动（提交 ' + info.sub + ' / 提问 ' + info.chat + ' / 其他 ' + info.evt + '）')
+          : '无过程记录');
+        cells += '<button type="button" class="hm-cell hm-lv-' + lv + '" data-hm-tip="' + esc(tip) + '" title="' + esc(tip) + '" aria-label="' + esc(tip) + '"></button>';
+      }
+      colsHTML += '<div class="hm-col">' + cells + '</div>';
+    }
+
+    return '<div class="card"><div class="card-head"><h3>近 12 周过程学习活跃热力图</h3>'
+      + '<span class="heatmap-readout" id="hm-readout">悬停方块查看当日明细</span></div>'
+      + '<div class="card-body"><div class="heatmap-wrap">'
+      + '  <div class="heatmap-top"><div class="heatmap-stats">'
+      + '    <span>近 12 周活跃天数<strong>' + activeDays + ' 天</strong></span>'
+      + '    <span>累计采集过程事件<strong>' + totalActs + ' 次</strong></span>'
+      + '  </div></div>'
+      + '  <div class="heatmap-scroll"><div class="heatmap-board">'
+      + '    <div class="hm-weekdays"><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span></div>'
+      + '    <div class="hm-cols">' + colsHTML + '</div>'
+      + '  </div></div>'
+      + '  <div class="heatmap-foot"><span>每格代表一天，综合统计代码提交、助教提问与编辑迭代记录</span>'
+      + '    <span class="heatmap-legend">少 <i class="hm-lv-0" style="background:rgba(15,23,42,.06)"></i><i class="hm-lv-1"></i><i class="hm-lv-2"></i><i class="hm-lv-3"></i><i class="hm-lv-4"></i> 多</span>'
+      + '  </div>'
+      + '</div></div></div>';
+  }
+
   function pageTrack(view, user) {
     var subs = Store.listSubmissions({ studentId: user.id });
     var chats = Store.listChats({ studentId: user.id }).filter(function (c) { return c.role === 'student'; });
@@ -3300,6 +3879,7 @@
       + statCardHTML('平均得分', (subs.length ? avg : '—'), 'star', false)
       + statCardHTML('综合能力档位', (subs.length || chats.length ? level : '—'), 'bolt', true)
       + '</div>'
+      + activityHeatmapHTML(user.id)
       + '<div class="work-grid">'
       + '  <div class="card"><div class="card-head"><h3>学习时间线</h3></div>'
       + '    <div class="card-body">' + timelineHTML(user.id, 20) + '</div></div>'
@@ -3317,27 +3897,99 @@
                   + '<div class="qa-text">' + esc(c.text) + '</div></div>';
               }).join('')
             : '<div class="muted">还没有提问记录</div>') + '</div></div>';
+
+    var hmReadout = view.querySelector('#hm-readout');
+    if (hmReadout) {
+      view.querySelectorAll('.hm-cell').forEach(function (cell) {
+        cell.onmouseenter = function () { hmReadout.textContent = cell.dataset.hmTip || ''; };
+        cell.onfocus = function () { hmReadout.textContent = cell.dataset.hmTip || ''; };
+      });
+    }
   }
 
   function pageInsight(view, user) {
     var classes = Store.classes();
     var current = classes[0];
+    var riskFilter = 'all';
 
     function renderBody() {
       var students = Store.classStudents(current);
-      var rows = students.map(function (s) {
+      var enriched = students.map(function (s) {
         var subs = Store.listSubmissions({ studentId: s.id });
         var chats = Store.listChats({ studentId: s.id }).filter(function (c) { return c.role === 'student'; });
         var abs = Store.abilities(s.id);
-        var avg = subs.length ? Math.round(subs.reduce(function (n, x) { return n + x.score; }, 0) / subs.length) : 0;
+        var avg = subs.length ? Math.round(subs.reduce(function (n, x) { return n + x.score; }, 0) / subs.length) : null;
         var lv = Store.abilityLevel(Math.round(abs.reduce(function (n, a) { return n + a.value; }, 0) / abs.length));
+        var flags = [];
+        if (!subs.length) flags.push({ key: 'unsubmitted', label: '未交作业', tone: 'bad' });
+        else if (avg < 70) flags.push({ key: 'low', label: '均分偏低', tone: 'bad' });
+        if (!chats.length) flags.push({ key: 'nochat', label: '零助教互动', tone: 'warn' });
+        return { stu: s, subs: subs, chats: chats, abs: abs, avg: avg, lv: lv, flags: flags };
+      });
+
+      var tiers = [
+        { label: '90–100', name: '优秀', cls: 'tier-a', count: 0 },
+        { label: '75–89',  name: '良好', cls: 'tier-b', count: 0 },
+        { label: '60–74',  name: '及格', cls: 'tier-c', count: 0 },
+        { label: '<60',    name: '待提升', cls: 'tier-d', count: 0 }
+      ];
+      var scoredCnt = 0;
+      var cntUnsub = 0, cntLow = 0, cntNoChat = 0;
+      enriched.forEach(function (it) {
+        if (it.avg !== null) {
+          scoredCnt++;
+          if (it.avg >= 90) tiers[0].count++;
+          else if (it.avg >= 75) tiers[1].count++;
+          else if (it.avg >= 60) tiers[2].count++;
+          else tiers[3].count++;
+        }
+        if (!it.subs.length) cntUnsub++;
+        else if (it.avg < 70) cntLow++;
+        if (!it.chats.length) cntNoChat++;
+      });
+
+      var maxTier = Math.max(1, tiers.reduce(function (m, t) { return Math.max(m, t.count); }, 0));
+      var distHTML = '<div class="dist-bars">' + tiers.map(function (t) {
+        var hPct = t.count ? Math.max(14, Math.round(t.count / maxTier * 100)) : 6;
+        var share = scoredCnt ? Math.round(t.count / scoredCnt * 100) + '%' : '0%';
+        return '<div class="dist-col">'
+          + '  <div class="dist-val">' + t.count + '人</div>'
+          + '  <div class="dist-track"><div class="dist-fill ' + t.cls + '" data-target-h="' + hPct + '%" style="height:' + hPct + '%"></div></div>'
+          + '  <div class="dist-lbl">' + t.name + '</div>'
+          + '  <div class="dist-sub">' + t.label + ' · ' + share + '</div>'
+          + '</div>';
+      }).join('') + '</div>';
+
+      var flaggedTop = enriched.filter(function (it) { return it.flags.length > 0; }).slice(0, 3);
+      var riskListHTML = flaggedTop.length
+        ? '<div class="risk-items">' + flaggedTop.map(function (it) {
+            return '<div class="risk-item">'
+              + '  <div><div class="cell-strong">' + esc(it.stu.name) + ' <span class="cell-sub mono" style="display:inline">' + esc(it.stu.no) + '</span></div>'
+              + '  <div class="risk-tags">' + it.flags.map(function (f) {
+                  return '<span class="risk-tag' + (f.tone === 'warn' ? ' warn' : '') + '">' + esc(f.label) + '</span>';
+                }).join('') + '</div></div>'
+              + '  <button type="button" class="btn btn-ghost btn-sm" data-stu="' + it.stu.id + '">对比画像</button>'
+              + '</div>';
+          }).join('') + '</div>'
+        : '<div class="muted" style="padding:12px 0">本班暂未检测到学情预警学生，整体状态良好。</div>';
+
+      var filtered = enriched.filter(function (it) {
+        if (riskFilter === 'unsubmitted') return !it.subs.length;
+        if (riskFilter === 'low') return it.subs.length > 0 && it.avg < 70;
+        if (riskFilter === 'nochat') return !it.chats.length;
+        return true;
+      });
+      var filterLabelMap = { all: '全部学生', unsubmitted: '仅看未交作业', low: '仅看低分预警（<70）', nochat: '仅看零助教互动' };
+
+      var rows = filtered.map(function (it) {
+        var s = it.stu;
         return '<tr>'
           + '<td><div class="cell-strong">' + esc(s.name) + '</div><div class="cell-sub mono">' + esc(s.no) + '</div></td>'
-          + '<td class="mono">' + subs.length + '</td>'
-          + '<td class="mono">' + chats.length + '</td>'
-          + '<td class="mono">' + (subs.length ? avg : '—') + '</td>'
-          + '<td><span class="budget lv-' + lv + '">' + (subs.length || chats.length ? lv : '—') + '</span></td>'
-          + '<td><div class="td-actions"><button class="btn btn-ghost btn-sm" data-stu="' + s.id + '">查看轨迹</button></div></td>'
+          + '<td class="mono">' + it.subs.length + '</td>'
+          + '<td class="mono">' + it.chats.length + '</td>'
+          + '<td class="mono">' + (it.avg !== null ? it.avg : '—') + '</td>'
+          + '<td><span class="budget lv-' + it.lv + '">' + (it.subs.length || it.chats.length ? it.lv : '—') + '</span></td>'
+          + '<td><div class="td-actions"><button class="btn btn-ghost btn-sm" data-stu="' + s.id + '">班均对比轨迹</button></div></td>'
           + '</tr>';
       }).join('');
 
@@ -3355,17 +4007,46 @@
 
       var bodyEl = view.querySelector('#insight-body');
       bodyEl.innerHTML = ''
+        + '<div class="insight-top-grid">'
+        + '  <div class="card"><div class="card-head"><h3>班级成绩分段分布</h3>'
+        + '    <span class="sub">' + scoredCnt + ' 人已出分</span></div>'
+        + '    <div class="card-body">' + distHTML + '</div></div>'
+        + '  <div class="card"><div class="card-head"><h3>学情风险预警看板</h3>'
+        + '    <span class="sub">点击指标卡筛选下方名单</span></div>'
+        + '    <div class="card-body">'
+        + '      <div class="risk-summary-row">'
+        + '        <button type="button" class="risk-kpi tone-bad' + (riskFilter === 'unsubmitted' ? ' is-active' : '') + '" data-rf="unsubmitted"><small>未交作业</small><strong>' + cntUnsub + '</strong></button>'
+        + '        <button type="button" class="risk-kpi tone-bad' + (riskFilter === 'low' ? ' is-active' : '') + '" data-rf="low"><small>低分预警</small><strong>' + cntLow + '</strong></button>'
+        + '        <button type="button" class="risk-kpi tone-warn' + (riskFilter === 'nochat' ? ' is-active' : '') + '" data-rf="nochat"><small>零助教互动</small><strong>' + cntNoChat + '</strong></button>'
+        + '      </div>'
+        + riskListHTML
+        + '    </div></div>'
+        + '</div>'
         + '<div class="card"><div class="card-head"><h3>班级五维能力画像</h3>'
         + '<span class="sub">' + esc(current) + ' · ' + cnt + ' 名学生有过程数据</span></div>'
         + '<div class="card-body"><div class="insight-visual-grid">'
         + radarSVG(avgDims, false)
         + abilitiesHTML(avgDims)
         + '</div></div></div>'
-        + '<div class="card"><div class="card-head"><h3>学生过程数据</h3></div>'
-        + '<div class="card-body tight">' + (students.length
+        + '<div class="card"><div class="card-head"><h3>学生过程数据</h3>'
+        + '<div class="row" style="gap:8px"><span class="badge info">' + esc(filterLabelMap[riskFilter]) + '（' + filtered.length + '）</span>'
+        + (riskFilter !== 'all' ? '<button type="button" class="btn btn-ghost btn-sm" id="reset-risk-filter">显示全部</button>' : '')
+        + '</div></div>'
+        + '<div class="card-body tight">' + (filtered.length
             ? '<div class="table-wrap"><table class="tb"><thead><tr><th>学生</th><th>提交</th><th>提问</th><th>平均分</th><th>能力档位</th><th style="text-align:right">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-            : '<div class="empty"><h4>该班级暂无学生</h4></div>') + '</div></div>';
+            : '<div class="empty"><h4>当前筛选条件下暂无学生</h4><p>点击「显示全部」可恢复完整班级名单</p></div>') + '</div></div>';
 
+      bodyEl.querySelectorAll('[data-rf]').forEach(function (btn) {
+        btn.onclick = function () {
+          var next = btn.dataset.rf;
+          riskFilter = (riskFilter === next) ? 'all' : next;
+          renderBody();
+        };
+      });
+      var resetRf = bodyEl.querySelector('#reset-risk-filter');
+      if (resetRf) {
+        resetRf.onclick = function () { riskFilter = 'all'; renderBody(); };
+      }
       bodyEl.querySelectorAll('[data-stu]').forEach(function (btn) {
         btn.onclick = function () { openStudentTrackModal(btn.dataset.stu); };
       });
@@ -3447,6 +4128,7 @@
 
     bindDropdown(view, 'insight-class-dd', function (val, btn, dd) {
       current = val;
+      riskFilter = 'all';
       var lbl = dd.querySelector('[data-dd-label]');
       if (lbl) lbl.textContent = val;
       dd.querySelectorAll('.dropdown-item').forEach(function (it) {
