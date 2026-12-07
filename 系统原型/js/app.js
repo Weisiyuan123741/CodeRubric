@@ -29,20 +29,14 @@
   var CHEVRON_SVG = '<svg class="dropdown-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>';
 
   /* ================================================================
-     十大现代前端高级交互引擎
-     自定义光标 / 液态聚光灯 / 3D 倾斜卡片 / 磁吸按钮 / 滚动渐显 /
+     现代前端交互引擎
+     液态聚光灯 / 3D 倾斜卡片 / 磁吸按钮 / 滚动渐显 /
      导航吸顶与进度条 / 平滑滚动 / 回到顶部进度环 / 下拉菜单 / 悬停反馈
      ================================================================ */
   var fxState = {
     initialized: false,
-    cursorEnabled: true,
     isFinePointer: false,
     reduceMotion: false,
-    mx: -200,
-    my: -200,
-    rx: -200,
-    ry: -200,
-    cursorVisible: false,
     observer: null,
     scrollTicking: false
   };
@@ -53,8 +47,6 @@
 
     fxState.isFinePointer = !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
     fxState.reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-
-    initCustomCursor();
 
     window.addEventListener('scroll', scheduleScrollUI, { passive: true });
     window.addEventListener('resize', scheduleScrollUI, { passive: true });
@@ -96,80 +88,6 @@
     document.querySelectorAll('.dropdown.is-open').forEach(function (dd) {
       dd.classList.remove('is-open');
     });
-  }
-
-  function setCustomCursorEnabled(enabled) {
-    fxState.cursorEnabled = !!enabled;
-    var active = fxState.cursorEnabled && fxState.isFinePointer && !fxState.reduceMotion;
-    document.body.classList.toggle('fx-cursor-on', active);
-    if (!active) {
-      var ring = document.getElementById('cursor-ring');
-      var dot = document.getElementById('cursor-dot');
-      if (ring) ring.classList.remove('is-visible');
-      if (dot) dot.classList.remove('is-visible');
-    }
-  }
-
-  function initCustomCursor() {
-    var ring = document.getElementById('cursor-ring');
-    var dot = document.getElementById('cursor-dot');
-    if (!ring || !dot) return;
-
-    setCustomCursorEnabled(true);
-    if (!fxState.isFinePointer || fxState.reduceMotion) return;
-
-    var interactiveSel = 'button, a, .topnav-link, .dropdown-trigger, .dropdown-item, .chip, .chat-chip, .work-card, .preview-card, .stat, .x, input[type="checkbox"]';
-    var textSel = 'input:not([type="checkbox"]):not([type="button"]):not([type="submit"]), textarea, select, pre, code';
-    var darkSel = '.editor, .btn-primary, .chat-trigger';
-
-    document.addEventListener('mousemove', function (e) {
-      if (!fxState.cursorEnabled) return;
-      fxState.mx = e.clientX;
-      fxState.my = e.clientY;
-      if (!fxState.cursorVisible) {
-        fxState.rx = fxState.mx;
-        fxState.ry = fxState.my;
-        fxState.cursorVisible = true;
-        ring.classList.add('is-visible');
-        dot.classList.add('is-visible');
-      }
-      dot.style.transform = 'translate3d(' + fxState.mx + 'px,' + fxState.my + 'px,0)';
-
-      var target = e.target;
-      var overText = target && target.closest ? !!target.closest(textSel) : false;
-      var overHover = !overText && target && target.closest ? !!target.closest(interactiveSel) : false;
-      var overDark = target && target.closest ? !!target.closest(darkSel) : false;
-
-      ring.classList.toggle('is-hidden', overText);
-      dot.classList.toggle('is-hidden', overText);
-      ring.classList.toggle('is-hover', overHover);
-      dot.classList.toggle('is-hover', overHover);
-      ring.classList.toggle('is-dark', overDark);
-      dot.classList.toggle('is-dark', overDark);
-    }, { passive: true });
-
-    document.addEventListener('mousedown', function () {
-      if (!fxState.cursorEnabled) return;
-      ring.classList.add('is-down');
-    });
-    document.addEventListener('mouseup', function () {
-      ring.classList.remove('is-down');
-    });
-    document.addEventListener('mouseleave', function () {
-      fxState.cursorVisible = false;
-      ring.classList.remove('is-visible');
-      dot.classList.remove('is-visible');
-    });
-
-    function tick() {
-      if (fxState.cursorEnabled && fxState.cursorVisible) {
-        fxState.rx += (fxState.mx - fxState.rx) * 0.16;
-        fxState.ry += (fxState.my - fxState.ry) * 0.16;
-        ring.style.transform = 'translate3d(' + fxState.rx.toFixed(1) + 'px,' + fxState.ry.toFixed(1) + 'px,0)';
-      }
-      requestAnimationFrame(tick);
-    }
-    requestAnimationFrame(tick);
   }
 
   function scheduleScrollUI() {
@@ -1256,8 +1174,6 @@
         + '</span>',
       headerHTML: '<strong>' + esc(user.name) + '</strong><span>' + esc(ROLE_LABEL[user.role] + ' · ' + user.username) + '</span>',
       items: [
-        { value: 'toggle-cursor', label: '自定义光标', badge: fxState.cursorEnabled ? '已开启' : '已关闭' },
-        { divider: true },
         { value: 'logout', label: '退出登录', danger: true }
       ]
     });
@@ -1291,13 +1207,8 @@
       };
     }
 
-    bindDropdown(app, 'user-menu-dd', function (val, btn) {
-      if (val === 'toggle-cursor') {
-        setCustomCursorEnabled(!fxState.cursorEnabled);
-        var badge = btn.querySelector('.dropdown-badge');
-        if (badge) badge.textContent = fxState.cursorEnabled ? '已开启' : '已关闭';
-        toast(fxState.cursorEnabled ? '已开启自定义光标' : '已切换为系统光标');
-      } else if (val === 'logout') {
+    bindDropdown(app, 'user-menu-dd', function (val) {
+      if (val === 'logout') {
         clearPendingSubmits();
         Store.logout();
         location.hash = '';
