@@ -319,6 +319,36 @@
   }
 
   /* ================================================================
+     品牌矢量徽标：精密卡尺括号（Code Caliper）
+     ================================================================ */
+  function brandLogoSVG() {
+    svgUid++;
+    var bgId = 'crLogoBg' + svgUid;
+    var glId = 'crLogoGl' + svgUid;
+    return ''
+      + '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="100%" height="100%" aria-hidden="true">'
+      + '  <defs>'
+      + '    <linearGradient id="' + bgId + '" x1="12%" y1="6%" x2="88%" y2="96%">'
+      + '      <stop offset="0%" stop-color="#18243E"/>'
+      + '      <stop offset="100%" stop-color="#0B1221"/>'
+      + '    </linearGradient>'
+      + '    <linearGradient id="' + glId + '" x1="0%" y1="0%" x2="0%" y2="100%">'
+      + '      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>'
+      + '      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0"/>'
+      + '    </linearGradient>'
+      + '  </defs>'
+      + '  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#' + bgId + ')" stroke="rgba(255,255,255,0.20)" stroke-width="2"/>'
+      + '  <rect x="6" y="6" width="116" height="58" rx="28" fill="url(#' + glId + ')"/>'
+      + '  <path d="M44 40 L24 64 L44 88" fill="none" stroke="#FFFFFF" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round"/>'
+      + '  <path d="M84 40 L104 64 L84 88" fill="none" stroke="#FFFFFF" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round"/>'
+      + '  <line x1="64" y1="30" x2="64" y2="98" stroke="#38BDF8" stroke-width="8.5" stroke-linecap="round"/>'
+      + '  <line x1="53" y1="46" x2="75" y2="46" stroke="#38BDF8" stroke-width="6.5" stroke-linecap="round"/>'
+      + '  <line x1="56" y1="64" x2="72" y2="64" stroke="#FFFFFF" stroke-width="6.5" stroke-linecap="round"/>'
+      + '  <line x1="53" y1="82" x2="75" y2="82" stroke="#38BDF8" stroke-width="6.5" stroke-linecap="round"/>'
+      + '</svg>';
+  }
+
+  /* ================================================================
      原生 SVG 数据可视化：五维能力雷达图 & 环形分数仪表盘
      ================================================================ */
   function radarSVG(list, compact) {
@@ -1124,7 +1154,7 @@
       + '<div class="login">'
       + '  <header class="login-nav">'
       + '    <div class="brand-mark">'
-      + '      <div class="brand-logo">码</div>'
+      + '      <div class="brand-logo">' + brandLogoSVG() + '</div>'
       + '      <div class="brand-name">码尺 CodeRubric</div>'
       + '    </div>'
       + '    <span class="login-nav-badge">北京城市学院信息学部</span>'
@@ -1458,7 +1488,7 @@
       + '    <header class="topbar">'
       + '      <div class="topbar-glass-bg" id="topbar-glass-bg" aria-hidden="true"></div>'
       + '      <button type="button" class="brand-mark" id="brand-home" aria-label="返回码尺工作台">'
-      + '        <div class="brand-logo">码</div>'
+      + '        <div class="brand-logo">' + brandLogoSVG() + '</div>'
       + '        <div class="brand-name">码尺</div>'
       + '        <span class="brand-role-pill">' + ROLE_LABEL[user.role] + '</span>'
       + '      </button>'
@@ -3377,7 +3407,7 @@
 
       printReportRoot.innerHTML = ''
         + '<div class="pr-head">'
-        + '  <div><h1>码尺 CodeRubric · 班级课程达成度分析报告</h1><p>北京城市学院信息学部 · 实践类课程过程评价平台</p></div>'
+        + '  <div class="pr-brand"><div class="pr-logo">' + brandLogoSVG() + '</div><div><h1>码尺 CodeRubric · 班级课程达成度分析报告</h1><p>北京城市学院信息学部 · 实践类课程过程评价平台</p></div></div>'
         + '  <div class="pr-meta"><div>班级：' + esc(current) + '</div><div>导出教师：' + esc(user.name) + '</div><div>生成时间：' + fmtTime(Date.now()) + '</div></div>'
         + '</div>'
         + '<div class="pr-kpi">'
