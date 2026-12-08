@@ -863,16 +863,38 @@ textarea.code:focus { border-color: #60A5FA; box-shadow: 0 0 0 3px rgba(0, 113, 
 .problem { font-size: 15px; line-height: 1.85; white-space: pre-wrap; color: var(--text); }
 
 .editor { --ed-fs: 14px; background: #0F172A; border-radius: 16px; overflow: hidden; border: 1px solid #1E293B; box-shadow: var(--shadow); transition: box-shadow .24s ease, background .22s ease, border-color .22s ease; }
+body.editor-is-fullscreen { overflow: hidden; }
+.editor-fs-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 105;
+  background: rgba(15, 23, 42, .44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: fade .18s var(--ease-out);
+}
 .editor.is-fullscreen {
   position: fixed;
-  inset: 18px;
-  z-index: 150;
+  inset: 20px;
+  z-index: 110;
   display: flex;
   flex-direction: column;
   border-radius: 20px;
-  box-shadow: 0 32px 84px rgba(15, 23, 42, .52), 0 0 0 1px rgba(148, 163, 184, .24);
+  box-shadow: 0 32px 84px rgba(15, 23, 42, .52), 0 0 0 1px rgba(148, 163, 184, .28);
 }
 .editor.is-fullscreen .editor-body { flex: 1; max-height: none; min-height: 0; }
+.editor.is-fullscreen #toggle-fullscreen {
+  background: rgba(0, 113, 227, .24);
+  border-color: rgba(96, 165, 250, .55);
+  color: #FFFFFF;
+}
+.editor.is-light.is-fullscreen #toggle-fullscreen {
+  background: rgba(0, 113, 227, .14);
+  border-color: rgba(0, 113, 227, .38);
+  color: #005FCC;
+}
+body.editor-is-fullscreen .chat-wrap,
+body.editor-is-fullscreen .chat-panel { z-index: 115; }
 .editor-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: #131D35; border-bottom: 1px solid rgba(255, 255, 255, .07); flex-wrap: wrap; }
 .editor-bar .dot3 { display: flex; gap: 7px; }
 .editor-bar .dot3 i { width: 10px; height: 10px; border-radius: 50%; display: block; }

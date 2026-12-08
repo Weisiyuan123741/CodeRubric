@@ -3674,21 +3674,87 @@
     }
 
     if (fullBtn && editorBox) {
+      var enterFullSVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/></svg>';
+      var exitFullSVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 01-2 2H3m18 0h-3a2 2 0 01-2-2V3m0 18v-3a2 2 0 012-2h3M3 16h3a2 2 0 012 2v3"/></svg>';
+      var fsBackdrop = null;
+      var fsPlaceholder = null;
+      var fsChatWrap = null;
+      var fsChatParent = null;
+
       function setFull(on) {
-        editorBox.classList.toggle('is-fullscreen', on);
-        fullBtn.title = on ? '退出全屏（Esc）' : '全屏沉浸编码（Esc 退出）';
-        if (on) ta.focus();
+        var isOn = editorBox.classList.contains('is-fullscreen');
+        if (!!on === isOn) return;
+        if (on) {
+          // 移出含 backdrop-filter/transform 的卡片容器，挂载到 body 顶层以实现真正视口全屏
+          fsPlaceholder = document.createElement('div');
+          fsPlaceholder.className = 'editor-fs-placeholder';
+          fsPlaceholder.style.height = editorBox.offsetHeight + 'px';
+          if (editorBox.parentNode) {
+            editorBox.parentNode.insertBefore(fsPlaceholder, editorBox);
+          }
+          fsBackdrop = document.createElement('div');
+          fsBackdrop.className = 'editor-fs-backdrop';
+          fsBackdrop.onclick = function () { setFull(false); };
+          document.body.appendChild(fsBackdrop);
+          document.body.appendChild(editorBox);
+
+          fsChatWrap = view.querySelector('.chat-wrap');
+          if (fsChatWrap && fsChatWrap.parentNode) {
+            fsChatParent = fsChatWrap.parentNode;
+            document.body.appendChild(fsChatWrap);
+          }
+
+          editorBox.classList.add('is-fullscreen');
+          document.body.classList.add('editor-is-fullscreen');
+          fullBtn.innerHTML = exitFullSVG;
+          fullBtn.title = '退出全屏（Esc）';
+          fullBtn.setAttribute('aria-label', '退出全屏编辑');
+          sync();
+          window.dispatchEvent(new Event('resize'));
+          ta.focus();
+        } else {
+          editorBox.classList.remove('is-fullscreen');
+          document.body.classList.remove('editor-is-fullscreen');
+          if (fsBackdrop && fsBackdrop.parentNode) fsBackdrop.parentNode.removeChild(fsBackdrop);
+          fsBackdrop = null;
+          if (fsPlaceholder && fsPlaceholder.parentNode) {
+            fsPlaceholder.parentNode.insertBefore(editorBox, fsPlaceholder);
+            fsPlaceholder.parentNode.removeChild(fsPlaceholder);
+          } else if (editorBox.parentNode === document.body) {
+            document.body.removeChild(editorBox);
+          }
+          fsPlaceholder = null;
+
+          if (fsChatWrap) {
+            if (fsChatParent && document.body.contains(fsChatParent)) {
+              fsChatParent.appendChild(fsChatWrap);
+            } else if (fsChatWrap.parentNode === document.body) {
+              document.body.removeChild(fsChatWrap);
+            }
+            fsChatWrap = null;
+            fsChatParent = null;
+          }
+
+          fullBtn.innerHTML = enterFullSVG;
+          fullBtn.title = '全屏沉浸编码（Esc 退出）';
+          fullBtn.setAttribute('aria-label', '全屏编辑');
+          sync();
+          window.dispatchEvent(new Event('resize'));
+        }
       }
       fullBtn.onclick = function () {
         setFull(!editorBox.classList.contains('is-fullscreen'));
       };
       function onFullEsc(e) {
         if (e.key === 'Escape' && editorBox.classList.contains('is-fullscreen')) {
+          var openChat = document.getElementById('chat-panel');
+          if ((openChat && !openChat.hidden) || document.querySelector('.modal-mask, .spot-mask')) return;
           setFull(false);
         }
       }
       document.addEventListener('keydown', onFullEsc);
       window.addEventListener('hashchange', function cleanFull() {
+        if (editorBox.classList.contains('is-fullscreen')) setFull(false);
         document.removeEventListener('keydown', onFullEsc);
         window.removeEventListener('hashchange', cleanFull);
       });
