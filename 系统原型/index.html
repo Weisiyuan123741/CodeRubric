@@ -4,10 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>码尺 CodeRubric · 智能评分与过程评价平台</title>
-<link rel="stylesheet" href="css/style.css?v=26">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'><defs><linearGradient id='g' x1='12%' y1='6%' x2='88%' y2='96%'><stop offset='0%' stop-color='%2318243E'/><stop offset='100%' stop-color='%230B1221'/></linearGradient></defs><rect x='4' y='4' width='120' height='120' rx='30' fill='url(%23g)'/><path d='M44 40L24 64L44 88' fill='none' stroke='%23FFFFFF' stroke-width='10' stroke-linecap='round' stroke-linejoin='round'/><path d='M84 40L104 64L84 88' fill='none' stroke='%23FFFFFF' stroke-width='10' stroke-linecap='round' stroke-linejoin='round'/><line x1='64' y1='30' x2='64' y2='98' stroke='%2338BDF8' stroke-width='9' stroke-linecap='round'/><line x1='53' y1='46' x2='75' y2='46' stroke='%2338BDF8' stroke-width='7' stroke-linecap='round'/><line x1='56' y1='64' x2='72' y2='64' stroke='%23FFFFFF' stroke-width='7' stroke-linecap='round'/><line x1='53' y1='82' x2='75' y2='82' stroke='%2338BDF8' stroke-width='7' stroke-linecap='round'/></svg>">
+<link rel="stylesheet" href="css/style.css?v=33">
 </head>
 <body>
-  <!-- 苹果 Studio 浅色雕塑丝绸光波壁纸（去除生硬网格与杂线，纯粹柔和的冰蓝银白光影层次） -->
+  <!-- 苹果 Studio 浅色雕塑丝绸光波静态壁纸（零常驻 GPU 轮询，低功耗流畅） -->
   <div class="optical-canvas" aria-hidden="true">
     <svg class="studio-wallpaper" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
       <defs>
@@ -75,7 +76,9 @@
     </div>
   </div>
   <div id="modal-root"></div>
+  <div id="spotlight-root"></div>
   <div id="toast-root" class="toast-root"></div>
+  <div id="print-report-root" class="print-report-root" aria-hidden="true"></div>
 
   <!-- 回到顶部悬浮液态玻璃按钮（带滚动进度环） -->
   <button id="back-to-top" class="back-top magnetic" type="button" aria-label="回到顶部" title="回到顶部">
@@ -89,14 +92,11 @@
     </svg>
   </button>
 
-  <!-- 自定义光标（仅桌面端精准指针设备启用） -->
-  <div id="cursor-ring" class="fx-cursor-ring" aria-hidden="true"></div>
-  <div id="cursor-dot" class="fx-cursor-dot" aria-hidden="true"></div>
-
   <script src="js/store.js"></script>
-  <script src="js/api.js?v=26"></script>
+  <script src="js/api.js?v=32"></script>
   <script src="js/judge.js"></script>
-  <script src="js/liquid-glass.js?v=26"></script>
-  <script src="js/app.js?v=26"></script>
+  <script src="js/liquid-glass.js?v=32"></script>
+  <script src="js/studio-fx.js?v=32"></script>
+  <script src="js/app.js?v=33"></script>
 </body>
 </html>
