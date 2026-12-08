@@ -863,29 +863,56 @@ textarea.code:focus { border-color: #60A5FA; box-shadow: 0 0 0 3px rgba(0, 113, 
 .problem { font-size: 15px; line-height: 1.85; white-space: pre-wrap; color: var(--text); }
 
 .editor { --ed-fs: 14px; background: #0F172A; border-radius: 16px; overflow: hidden; border: 1px solid #1E293B; box-shadow: var(--shadow); transition: box-shadow .24s ease, background .22s ease, border-color .22s ease; }
-body.editor-is-fullscreen { overflow: hidden; }
+html.editor-is-fullscreen,
+body.editor-is-fullscreen { overflow: hidden !important; }
 .editor-fs-backdrop {
-  position: fixed;
+  position: fixed !important;
+  top: 0; right: 0; bottom: 0; left: 0;
   inset: 0;
   z-index: 105;
-  background: rgba(15, 23, 42, .44);
+  background: rgba(15, 23, 42, .46);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   animation: fade .18s var(--ease-out);
 }
 .editor.is-fullscreen {
-  position: fixed;
-  inset: 20px;
-  z-index: 110;
-  display: flex;
-  flex-direction: column;
+  position: fixed !important;
+  top: 20px !important;
+  right: 20px !important;
+  bottom: 20px !important;
+  left: 20px !important;
+  inset: 20px !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  z-index: 110 !important;
+  display: flex !important;
+  flex-direction: column !important;
   border-radius: 20px;
   box-shadow: 0 32px 84px rgba(15, 23, 42, .52), 0 0 0 1px rgba(148, 163, 184, .28);
 }
-.editor.is-fullscreen .editor-body { flex: 1; max-height: none; min-height: 0; }
+.editor.is-fullscreen .editor-body {
+  flex: 1 1 auto !important;
+  height: auto !important;
+  max-height: none !important;
+  min-height: 0 !important;
+}
+.editor.is-fullscreen .editor-code-wrap,
+.editor.is-fullscreen .editor-code-wrap textarea,
+.editor.is-fullscreen .gutter { height: 100%; }
 .editor.is-fullscreen #toggle-fullscreen {
-  background: rgba(0, 113, 227, .24);
-  border-color: rgba(96, 165, 250, .55);
+  width: auto;
+  padding: 0 10px;
+  gap: 5px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  background: rgba(0, 113, 227, .26);
+  border-color: rgba(96, 165, 250, .58);
   color: #FFFFFF;
 }
 .editor.is-light.is-fullscreen #toggle-fullscreen {

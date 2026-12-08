@@ -22,6 +22,15 @@
   var pendingEpoch = 0;
   var workMountSeq = 0;
   var activeWorkMount = null;
+  var activeFullscreenCleanup = null;
+
+  function exitActiveFullscreen() {
+    if (typeof activeFullscreenCleanup === 'function') {
+      var fn = activeFullscreenCleanup;
+      activeFullscreenCleanup = null;
+      fn();
+    }
+  }
 
   function clearPendingSubmits() {
     pendingEpoch++;
@@ -1187,6 +1196,7 @@
       }
     }
     window.addEventListener('hashchange', function () {
+      exitActiveFullscreen();
       window.scrollTo({ top: 0, behavior: 'auto' });
       var useVT = !!(window.StudioFX && StudioFX.transition && Store.currentUser() && app.querySelector('#view'));
       if (useVT) StudioFX.transition(render);
@@ -1196,6 +1206,7 @@
   }
 
   function render() {
+    exitActiveFullscreen();
     // 任何路由切换或重绘前立刻使旧答题页挂载句柄失效，杜绝异步回调误写新页面 DOM
     activeWorkMount = null;
     workMountSeq++;
@@ -3200,6 +3211,7 @@
     }
 
     function applyPendingLockUI(codeText, langCode) {
+      exitActiveFullscreen();
       submitting = true;
       currentLang = langCode;
       ta.value = codeText;
@@ -3216,6 +3228,7 @@
     }
 
     function applySubmittedUI(rec) {
+      exitActiveFullscreen();
       submittedDone = true;
       submitting = false;
       ta.readOnly = true;
@@ -3680,11 +3693,13 @@
       var fsPlaceholder = null;
       var fsChatWrap = null;
       var fsChatParent = null;
+      var savedScrollY = 0;
 
       function setFull(on) {
         var isOn = editorBox.classList.contains('is-fullscreen');
         if (!!on === isOn) return;
         if (on) {
+          savedScrollY = window.scrollY || window.pageYOffset || 0;
           // 移出含 backdrop-filter/transform 的卡片容器，挂载到 body 顶层以实现真正视口全屏
           fsPlaceholder = document.createElement('div');
           fsPlaceholder.className = 'editor-fs-placeholder';
@@ -3705,15 +3720,19 @@
           }
 
           editorBox.classList.add('is-fullscreen');
+          document.documentElement.classList.add('editor-is-fullscreen');
           document.body.classList.add('editor-is-fullscreen');
-          fullBtn.innerHTML = exitFullSVG;
+          fullBtn.innerHTML = exitFullSVG + '<span>退出全屏</span>';
           fullBtn.title = '退出全屏（Esc）';
           fullBtn.setAttribute('aria-label', '退出全屏编辑');
+          activeFullscreenCleanup = function () { setFull(false); };
           sync();
           window.dispatchEvent(new Event('resize'));
-          ta.focus();
+          try { ta.focus({ preventScroll: true }); } catch (e) { ta.focus(); }
         } else {
+          activeFullscreenCleanup = null;
           editorBox.classList.remove('is-fullscreen');
+          document.documentElement.classList.remove('editor-is-fullscreen');
           document.body.classList.remove('editor-is-fullscreen');
           if (fsBackdrop && fsBackdrop.parentNode) fsBackdrop.parentNode.removeChild(fsBackdrop);
           fsBackdrop = null;
@@ -3739,6 +3758,7 @@
           fullBtn.title = '全屏沉浸编码（Esc 退出）';
           fullBtn.setAttribute('aria-label', '全屏编辑');
           sync();
+          window.scrollTo({ top: savedScrollY, behavior: 'auto' });
           window.dispatchEvent(new Event('resize'));
         }
       }
